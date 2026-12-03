@@ -97,6 +97,9 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private float speed = 1f;
     /** 清晰度上限（1080/720/540…），来自本机偏好。 */
     private int qualityCap = PhoneTracks.DEFAULT_CAP;
+    /** 画面模式：true = 铺满整屏（等比裁切），false = 适应（整幅可见，留黑边）。 */
+    private boolean fillScreen = true;
+    private TextView modeBtn;
     private String currentDefinition = "";
     private final Runnable hideControls = () -> setControlsVisible(false);
 
@@ -115,6 +118,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         prefetcher = new EpisodePrefetcher(api, cache, preparer);
         speed = getSharedPreferences(PREFS, MODE_PRIVATE).getFloat("speed", 1f);
         qualityCap = getSharedPreferences(PREFS, MODE_PRIVATE).getInt("quality", PhoneTracks.DEFAULT_CAP);
+        fillScreen = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("fill", true);
 
         buildUi();
         if (episodes.isEmpty()) {
@@ -186,7 +190,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
         // 顶部：返回 + 剧名/集数，跟着控制条一起显隐。
         topBar = PhoneUi.row(this);
-        topBar.setBackgroundColor(0xB3000000);
+        topBar.setBackgroundColor(0x99000000);
         topBar.setPadding(PhoneUi.dp(this, 12), PhoneUi.dp(this, 10),
                 PhoneUi.dp(this, 12), PhoneUi.dp(this, 10));
         TextView back = PhoneUi.button(this, "返回", false);
@@ -202,7 +206,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
         // 底部：进度 + 上一集/播放/下一集/选集。
         bottomBar = PhoneUi.column(this);
-        bottomBar.setBackgroundColor(0xB3000000);
+        bottomBar.setBackgroundColor(0x99000000);
         bottomBar.setPadding(PhoneUi.dp(this, 12), PhoneUi.dp(this, 6),
                 PhoneUi.dp(this, 12), PhoneUi.dp(this, 10));
 
@@ -228,6 +232,14 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         LinearLayout.LayoutParams qualityLp = new LinearLayout.LayoutParams(-2, -2);
         qualityLp.leftMargin = PhoneUi.dp(this, 6);
         progressRow.addView(qualityBtn, qualityLp);
+        modeBtn = PhoneUi.text(this, fillScreen ? "铺满" : "适应", 12, PhoneUi.ACCENT);
+        modeBtn.setPadding(PhoneUi.dp(this, 8), PhoneUi.dp(this, 4),
+                PhoneUi.dp(this, 8), PhoneUi.dp(this, 4));
+        modeBtn.setBackground(PhoneUi.rounded(PhoneUi.CARD, 8, 0x33FFFFFF, this));
+        modeBtn.setOnClickListener(v -> toggleFillMode());
+        LinearLayout.LayoutParams modeLp = new LinearLayout.LayoutParams(-2, -2);
+        modeLp.leftMargin = PhoneUi.dp(this, 6);
+        progressRow.addView(modeBtn, modeLp);
         bottomBar.addView(progressRow);
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
@@ -498,6 +510,23 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     /**
+     * 竖版片源按偏好铺满或适应；横版片源只有转成横屏才铺满。
+     *
+     * 横版片源在竖屏里铺满只会剩下中间一条，没法看，所以那种情况一律适应，
+     * 「画面」按钮也隐藏，避免给一个按了没反应的按钮。
+     */
+    private boolean effectiveFill() {
+        return fillScreen && (videoWidth <= videoHeight || fullscreen);
+    }
+
+    /** 画面模式：铺满（等比裁切填满整屏）↔ 适应（整幅可见，留黑边）。 */
+    private void toggleFillMode() {
+        fillScreen = !effectiveFill();
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("fill", fillScreen).apply();
+        setStageAspect(videoWidth, videoHeight);
+    }
+
+    /**
      * 画面满屏居中：按视频真实比例在整屏里等比缩放。
      *
      * 短剧是 1080×1920（9:16），竖屏手机上就是「撑满宽度、上下留黑边」；
@@ -509,7 +538,10 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         this.videoHeight = videoHeight;
         int screenWidth = getResources().getDisplayMetrics().widthPixels;
         int screenHeight = getResources().getDisplayMetrics().heightPixels;
-        float scale = Math.min((float) screenWidth / videoWidth, (float) screenHeight / videoHeight);
+        boolean fill = effectiveFill();
+        float scale = fill
+                ? Math.max((float) screenWidth / videoWidth, (float) screenHeight / videoHeight)
+                : Math.min((float) screenWidth / videoWidth, (float) screenHeight / videoHeight);
         int width = Math.round(videoWidth * scale);
         int height = Math.round(videoHeight * scale);
         surfaceView.setLayoutParams(new FrameLayout.LayoutParams(width, height, Gravity.CENTER));
@@ -520,6 +552,10 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             fullscreen = false;
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             applySystemBars();
+        }
+        if (modeBtn != null) {
+            modeBtn.setText(fill ? "铺满" : "适应");
+            modeBtn.setVisibility((videoWidth <= videoHeight || fullscreen) ? View.VISIBLE : View.GONE);
         }
         if (fullscreenBtn != null) {
             fullscreenBtn.setVisibility(landscape ? View.VISIBLE : View.GONE);
