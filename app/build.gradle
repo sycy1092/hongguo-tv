@@ -93,6 +93,24 @@ android {
         targetCompatibility JavaVersion.VERSION_1_8
     }
 
+    // 同一份内核（api / account / cache / media / sign）打两个形态：
+    //   tv    客厅电视与盒子，遥控器 + 横屏，包名 cn.hongguo.tv
+    //   phone 手机，触摸 + 竖屏，包名 cn.hongguo.phone
+    // UI 按形态分源码集（src/tv、src/phone），共用代码留在 src/main。
+    flavorDimensions "form"
+    productFlavors {
+        tv {
+            dimension "form"
+        }
+        phone {
+            dimension "form"
+            applicationId "cn.hongguo.phone"
+            // 手机版独立版本线，避免和 TV 的更新检测互相干扰。
+            versionCode 1
+            versionName "0.1.0"
+        }
+    }
+
     // JVM 单测里 android.util.Log 等框架方法返回默认值，避免为了日志去 mock 整个 Android。
     testOptions {
         unitTests.returnDefaultValues = true
@@ -119,7 +137,7 @@ android {
     //   debug   → hongguo-tv-1.0.1-debug.apk（保留后缀，避免和 release 撞名）
     applicationVariants.all { variant ->
         variant.outputs.all { output ->
-            def name = "hongguo-tv-${variant.versionName}"
+            def name = "hongguo-${variant.flavorName}-${variant.versionName}"
             if (variant.buildType.name != 'release') {
                 name += "-${variant.buildType.name}"
             }
@@ -143,8 +161,8 @@ dependencies {
 }
 
 gradle.taskGraph.whenReady { graph ->
-    if (graph.allTasks.any { it.project == project && it.name in ['assembleRelease', 'packageRelease', 'bundleRelease'] }
+    if (graph.allTasks.any { it.project == project && it.name ==~ /(assemble|package|bundle).*Release/ }
             && !rootProject.file('keystore.properties').isFile()) {
-        throw new GradleException('正式 TV 安装包需要原 keystore.properties 与签名密钥；调试验收请构建 Debug。')
+        throw new GradleException('正式安装包需要原 keystore.properties 与签名密钥；调试验收请构建 Debug。')
     }
 }

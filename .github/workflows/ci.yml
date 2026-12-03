@@ -35,4 +35,4 @@ jobs:
         with:
           gradle-version: '7.6.4'
       - name: Test contracts and build isolated QA app
-        run: gradle --console=plain :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+        run: gradle --console=plain :app:testTvDebugUnitTest :app:assembleTvDebug :app:assembleTvDebugAndroidTest :app:assemblePhoneDebug

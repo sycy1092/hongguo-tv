@@ -31,7 +31,7 @@ import java.util.concurrent.Executors;
  *   ImageView 会被回收复用，异步回来时它可能已经绑定了别的 URL。
  *   不校验就会出现「封面错位」——列表滚动后图串了。
  */
-final class ImageLoader {
+public final class ImageLoader {
 
     private static final String TAG = "HgImg";
 
@@ -68,7 +68,7 @@ final class ImageLoader {
     }
 
     /** 把 url 对应的图贴到 view 上；加载中先显示占位色。 */
-    static void load(ImageView view, String url) {
+    public static void load(ImageView view, String url) {
         if (url == null || url.isEmpty()) {
             view.setImageDrawable(null);
             view.setTag(null);

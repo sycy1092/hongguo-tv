@@ -109,7 +109,7 @@ def publish(source_commit):
     if source_commit != current:
         raise RuntimeError("发布提交与当前源码不一致，停止发布")
     tv_version,code=version();tag="v"+tv_version;secret=token()
-    apk=ROOT/"app/build/outputs/apk/release"/("hongguo-tv-"+tv_version+".apk")
+    apk=ROOT/"app/build/outputs/apk/tv/release"/("hongguo-tv-"+tv_version+".apk")
     if not apk.is_file():raise RuntimeError("正式签名安装包尚未生成")
     verify_signature(apk)
     notes=current_release_notes(ROOT/"docs/release-notes.md", tv_version)

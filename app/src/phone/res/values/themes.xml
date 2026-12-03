@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 手机版：状态栏可见、键盘顶起内容；播放页单独全屏。 -->
+    <style name="PhoneTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0F1115</item>
+        <item name="android:colorBackground">#0F1115</item>
+        <item name="android:navigationBarColor">#0F1115</item>
+        <item name="android:statusBarColor">#0F1115</item>
+        <item name="android:colorAccent">#EAC58B</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+
+    <style name="PhonePlayerTheme" parent="PhoneTheme">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:colorBackground">#000000</item>
+    </style>
+</resources>
