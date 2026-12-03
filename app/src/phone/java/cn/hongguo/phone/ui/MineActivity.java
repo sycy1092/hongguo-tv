@@ -107,19 +107,13 @@ public class MineActivity extends Activity {
         root.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 12), PhoneUi.dp(this, 16), 0);
 
         LinearLayout bar = PhoneUi.row(this);
-        TextView back = PhoneUi.button(this, "发现", false);
-        back.setOnClickListener(v -> finish());
-        bar.addView(back);
-        bar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        TextView rank = PhoneUi.button(this, "排行榜", false);
-        rank.setOnClickListener(v -> startActivity(new Intent(this, RankingsActivity.class)));
-        LinearLayout.LayoutParams rankLp = new LinearLayout.LayoutParams(-2, -2);
-        rankLp.rightMargin = PhoneUi.dp(this, 8);
-        bar.addView(rank, rankLp);
+        TextView brand = PhoneUi.title(this, "我的", 22);
+        brand.setTextColor(PhoneUi.ACCENT);
+        bar.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
         TextView search = PhoneUi.button(this, "搜索", false);
         search.setOnClickListener(v -> startActivity(new Intent(this, SearchActivity.class)));
         bar.addView(search);
-        root.addView(bar);
+        root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
 
         status = PhoneUi.text(this, "", 12, PhoneUi.DIM);
         status.setPadding(0, PhoneUi.dp(this, 8), 0, PhoneUi.dp(this, 4));
@@ -138,6 +132,7 @@ public class MineActivity extends Activity {
         content.setPadding(0, 0, 0, PhoneUi.dp(this, 24));
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(PhoneNav.bar(this, PhoneNav.MINE), new LinearLayout.LayoutParams(-1, -2));
 
         setContentView(root);
     }

@@ -36,7 +36,7 @@ public class DiscoverActivity extends Activity {
     private final List<Api.Series> items = new ArrayList<>();
 
     private Api api;
-    private LinearLayout genreRow, sortRow, content;
+    private LinearLayout sortRow, content;
     private ScrollView scroll;
     private TextView status, moreBtn;
 
@@ -74,24 +74,12 @@ public class DiscoverActivity extends Activity {
         TextView brand = PhoneUi.title(this, "发现", 22);
         brand.setTextColor(PhoneUi.ACCENT);
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView rank = PhoneUi.button(this, "排行榜", false);
-        rank.setOnClickListener(v -> startActivity(new Intent(this, RankingsActivity.class)));
-        header.addView(rank);
         TextView search = PhoneUi.button(this, "搜索", false);
-        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(-2, -2);
-        searchLp.leftMargin = PhoneUi.dp(this, 8);
         search.setOnClickListener(v -> startActivity(new Intent(this, SearchActivity.class)));
-        header.addView(search, searchLp);
-        TextView mine = PhoneUi.button(this, "我的", false);
-        LinearLayout.LayoutParams mineLp = new LinearLayout.LayoutParams(-2, -2);
-        mineLp.leftMargin = PhoneUi.dp(this, 8);
-        mine.setOnClickListener(v -> startActivity(new Intent(this, MineActivity.class)));
-        header.addView(mine, mineLp);
+        header.addView(search);
         root.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
-        genreRow = PhoneUi.row(this);
-        genreRow.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 8), PhoneUi.dp(this, 16), 0);
-        root.addView(genreRow, new LinearLayout.LayoutParams(-1, -2));
+        // 分类（短剧 / 漫剧 / AI 短剧）已按需求去掉，默认就是短剧。
         sortRow = PhoneUi.row(this);
         sortRow.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 8), PhoneUi.dp(this, 16), PhoneUi.dp(this, 4));
         root.addView(sortRow, new LinearLayout.LayoutParams(-1, -2));
@@ -113,26 +101,13 @@ public class DiscoverActivity extends Activity {
             if (y + scroll.getHeight() >= child.getHeight() - PhoneUi.dp(this, 400)) load(false);
         });
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(PhoneNav.bar(this, PhoneNav.DISCOVER), new LinearLayout.LayoutParams(-1, -2));
 
         setContentView(root);
         renderTabs();
     }
 
     private void renderTabs() {
-        genreRow.removeAllViews();
-        for (int i = 0; i < GENRE_NAMES.length; i++) {
-            final int index = i;
-            TextView tab = PhoneUi.button(this, GENRE_NAMES[i], i == genre);
-            tab.setOnClickListener(v -> {
-                if (genre == index) return;
-                genre = index;
-                renderTabs();
-                load(true);
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-            if (i > 0) lp.leftMargin = PhoneUi.dp(this, 8);
-            genreRow.addView(tab, lp);
-        }
         sortRow.removeAllViews();
         for (int i = 0; i < SORT_NAMES.length; i++) {
             final int index = i;

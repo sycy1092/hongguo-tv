@@ -64,14 +64,10 @@ public class RankingsActivity extends Activity {
         root.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 12), PhoneUi.dp(this, 16), 0);
 
         LinearLayout bar = PhoneUi.row(this);
-        TextView back = PhoneUi.button(this, "返回", false);
-        back.setOnClickListener(v -> finish());
-        bar.addView(back);
-        TextView title = PhoneUi.title(this, "排行榜", 18);
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1);
-        titleLp.leftMargin = PhoneUi.dp(this, 12);
-        bar.addView(title, titleLp);
-        root.addView(bar);
+        TextView title = PhoneUi.title(this, "排行榜", 22);
+        title.setTextColor(PhoneUi.ACCENT);
+        bar.addView(title);
+        root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
 
         categoryRow = PhoneUi.row(this);
         categoryRow.setPadding(0, PhoneUi.dp(this, 12), 0, 0);
@@ -90,6 +86,7 @@ public class RankingsActivity extends Activity {
         content.setPadding(0, 0, 0, PhoneUi.dp(this, 24));
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(PhoneNav.bar(this, PhoneNav.RANKINGS), new LinearLayout.LayoutParams(-1, -2));
 
         setContentView(root);
     }
