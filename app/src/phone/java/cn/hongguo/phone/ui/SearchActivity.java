@@ -166,13 +166,9 @@ public class SearchActivity extends Activity {
         int gap = PhoneUi.dp(this, 10);
         int cardWidth = (PhoneUi.screenWidth(this) - PhoneUi.dp(this, 28) - gap) / 2;
         PhoneUi.fillGrid(this, results, items, 2, gap, cardWidth, series -> {
-            Intent intent = new Intent(this, DetailActivity.class);
-            intent.putExtra(DetailActivity.EXTRA_ID, series.seriesId);
-            intent.putExtra(DetailActivity.EXTRA_TITLE, series.title);
-            intent.putExtra(DetailActivity.EXTRA_COVER, series.cover);
-            intent.putExtra(DetailActivity.EXTRA_INTRO, series.intro);
-            intent.putExtra(DetailActivity.EXTRA_COUNT, series.episodeCount);
-            startActivity(intent);
+            // 搜索结果点一下直接开播。
+            PhonePlay.open(this, api, series.seriesId, series.title, series.cover,
+                    message -> status.setText(message));
         });
         if (results.getChildCount() > 0) results.setGravity(Gravity.TOP);
     }

@@ -193,13 +193,10 @@ public class RankingsActivity extends Activity {
         return row;
     }
 
+    /** 点卡片直接开播，不过详情页；取不到集数时把原因显示在状态行。 */
     private void openDetail(Api.Series series) {
-        Intent intent = new Intent(this, DetailActivity.class);
-        intent.putExtra(DetailActivity.EXTRA_ID, series.seriesId);
-        intent.putExtra(DetailActivity.EXTRA_TITLE, series.title);
-        intent.putExtra(DetailActivity.EXTRA_COVER, series.cover);
-        intent.putExtra(DetailActivity.EXTRA_INTRO, series.intro);
-        intent.putExtra(DetailActivity.EXTRA_COUNT, series.episodeCount);
-        startActivity(intent);
+        PhonePlay.open(this, api, series.seriesId, series.title, series.cover, message -> {
+            if (status != null) status.setText(message);
+        });
     }
 }

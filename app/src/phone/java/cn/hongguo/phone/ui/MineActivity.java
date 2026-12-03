@@ -70,6 +70,8 @@ public class MineActivity extends Activity {
         int episodeNum;
         /** 0 = 历史，1 = 收藏，2 = 预约。决定删除时走哪条路径。 */
         int kind;
+        /** 能不能直接播（预约里未上线的不能，点进去看详情）。 */
+        boolean playable;
         /** -1 表示这张卡不显示进度条。 */
         int progress = -1;
     }
@@ -223,6 +225,7 @@ public class MineActivity extends Activity {
             tile.count = record.total;
             tile.episodeNum = record.episode;
             tile.kind = 0;
+            tile.playable = true;
             tile.meta = "看到第 " + record.episode + " 集";
             tile.progress = record.duration > 0
                     ? (int) Math.max(0, Math.min(100, record.position * 100 / record.duration))
@@ -248,6 +251,7 @@ public class MineActivity extends Activity {
             tile.count = series.episodeCount;
             tile.meta = series.episodeCount > 0 ? "共 " + series.episodeCount + " 集" : "";
             tile.kind = 1;
+            tile.playable = true;
             tiles.add(tile);
         }
         renderGrid(tiles);
@@ -306,6 +310,7 @@ public class MineActivity extends Activity {
                 tile.cover = item.cover;
                 tile.count = item.episodeCount;
                 tile.kind = 2;
+                tile.playable = item.online;
                 tile.meta = item.online
                         ? (item.episodeCount > 0 ? "已上线 · 共 " + item.episodeCount + " 集" : "已上线")
                         : reservationMeta(item);
@@ -365,8 +370,14 @@ public class MineActivity extends Activity {
         card.setBackground(PhoneUi.rounded(PhoneUi.CARD, 12, this));
         card.setClickable(true);
         card.setOnClickListener(v -> {
-            if (tile.episodeNum > 0) playFromHistory(tile);
-            else openDetail(tile);
+            if (tile.kind == 0) playFromHistory(tile);
+            else if (tile.playable) {
+                PhonePlay.open(this, api, tile.id, tile.title, tile.cover,
+                        message -> status.setText(message));
+            } else {
+                // 预约里还没上线的那几部没有可播集数，进详情看预计上线时间。
+                openDetail(tile);
+            }
         });
 
         int coverWidth = cardWidth;

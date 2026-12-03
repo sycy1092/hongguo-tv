@@ -2,6 +2,7 @@ package cn.hongguo.phone.ui;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.media.MediaPlayer;
@@ -31,7 +32,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+import cn.hongguo.tv.account.Account;
 import cn.hongguo.tv.api.Api;
+import cn.hongguo.tv.cache.LibraryRepository;
 import cn.hongguo.tv.cache.MediaCache;
 
 import cn.hongguo.tv.media.EpisodePreparer;
@@ -86,7 +89,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     private FrameLayout videoBox;
     private LinearLayout topBar, bottomBar;
-    private TextView statusView, timeView, titleView, playPause, fullscreenBtn;
+    private TextView statusView, timeView, titleView, playPause, fullscreenBtn, favoriteBtn;
     private SeekBar seekBar;
     private boolean dragging;
     /** 最近一次视频的真实宽高，横竖屏切换后按它重新摆画面。 */
@@ -219,6 +222,10 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1);
         titleLp.leftMargin = PhoneUi.dp(this, 10);
         topBar.addView(titleView, titleLp);
+        // 列表页点卡片直接开播后，详情页不再是必经之路，收藏入口放到播放页顶上。
+        favoriteBtn = PhoneUi.button(this, "☆ 收藏", false);
+        favoriteBtn.setOnClickListener(v -> toggleFavorite());
+        topBar.addView(favoriteBtn);
         videoBox.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         // 底部：进度 + 上一集/播放/下一集/选集。
@@ -733,6 +740,33 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             Log.w(TAG, "播放器初始化失败", error);
             statusView.setText("播放失败，请重试");
         }
+    }
+
+    /** 播放页收藏开关：未登录先引导登录，登录后写云端并同步本机。 */
+    private void toggleFavorite() {
+        if (!Account.load(this).loggedIn()) {
+            statusView.setVisibility(View.VISIBLE);
+            statusView.setText("登录后才能收藏");
+            startActivity(new Intent(this, LoginActivity.class));
+            return;
+        }
+        final Api.Series series = new Api.Series();
+        series.seriesId = seriesId;
+        series.title = seriesTitle == null ? "" : seriesTitle;
+        series.cover = seriesCover == null ? "" : seriesCover;
+        final boolean wanted = !"★ 已收藏".contentEquals(favoriteBtn.getText());
+        favoriteBtn.setEnabled(false);
+        LibraryRepository.get(this).favorite(series, wanted, result -> runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            favoriteBtn.setEnabled(true);
+            if (result != null && result.ok()) {
+                favoriteBtn.setText(wanted ? "★ 已收藏" : "☆ 收藏");
+            } else {
+                statusView.setVisibility(View.VISIBLE);
+                statusView.setText(result == null || result.error == null || result.error.isEmpty()
+                        ? "收藏没成功，稍后再试" : result.error);
+            }
+        }));
     }
 
     private int currentNum() {
