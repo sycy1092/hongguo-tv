@@ -105,6 +105,9 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private boolean fullscreen;
     /** 本集是不是自动连播过来的（用来决定"没有清晰度"时跳过还是报错）。 */
     private boolean automaticAdvance;
+    /** 自动连播进来的这一集从头播，不沿用上一集的续播点。 */
+    private boolean startFresh;
+    private long lastSaveAt;
     private EpisodePrefetcher prefetcher;
     private TextView speedBtn, qualityBtn;
     private float speed = 1f;
@@ -643,13 +646,16 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     /** 准备并播放第 position 集。取流和解密都在后台线程。 */
     private void play(int position) {
         if (position < 0 || position >= episodes.size()) return;
+        // 先用旧集号把当前这一集的进度存下来，再切 index。
+        // 顺序反了会把上一集结尾的位置记到下一集头上，下一集一开播就跳到结尾。
+        saveProgress();
         index = position;
         updateTitle();
-        saveProgress();
         releasePlayer();
         if (prefetcher != null) prefetcher.cancel();
         final boolean auto = automaticAdvance;
         automaticAdvance = false;
+        startFresh = auto;
 
         final Episode episode = episodes.get(position);
         final int request = ++loadGeneration;
@@ -732,7 +738,10 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 if (media.getVideoWidth() > 0 && media.getVideoHeight() > 0) {
                     setStageAspect(media.getVideoWidth(), media.getVideoHeight());
                 }
-                long resume = PhoneProgress.resumeAt(this, seriesId, currentNum(), media.getDuration());
+                long duration = media.getDuration();
+                long resume = startFresh ? 0 : PhoneProgress.resumeAt(this, seriesId, currentNum(), duration);
+                // 上次停在片尾（3 秒内）就当看完，从头播，别一开播又跳到结尾。
+                if (resume > 0 && duration > 0 && resume >= duration - 3000) resume = 0;
                 if (resume > 0) media.seekTo((int) resume);
                 media.start();
                 applySpeed(media);
@@ -984,6 +993,12 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     int position = player.getCurrentPosition();
                     seekBar.setProgress(position);
                     timeView.setText(format(position) + " / " + format(player.getDuration()));
+                    // 每 10 秒落一次进度：进程被强杀（force-stop / 崩溃）时也不丢当前位置。
+                    long now = System.currentTimeMillis();
+                    if (now - lastSaveAt > 10000 && position > 0) {
+                        lastSaveAt = now;
+                        saveProgress();
+                    }
                 }
                 ui.postDelayed(this::tick, 500);
             } catch (IllegalStateException ignored) {
