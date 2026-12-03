@@ -165,7 +165,7 @@ public class MineActivity extends Activity {
             row.addView(logout);
             accountBox.addView(row, new LinearLayout.LayoutParams(-1, -2));
         } else {
-            TextView login = PhoneUi.button(this, "验证码登录 / 注册", true);
+            TextView login = PhoneUi.button(this, "登录", true);
             login.setOnClickListener(v -> startActivity(new Intent(this, LoginActivity.class)));
             accountBox.addView(login, new LinearLayout.LayoutParams(-1, -2));
         }
@@ -196,12 +196,8 @@ public class MineActivity extends Activity {
     private void renderTabContent(boolean loggedIn) {
         content.removeAllViews();
         if (!loggedIn) {
-            content.addView(emptyText("登录后才能同步" + TABS[tab] + "（点上面的「验证码登录 / 注册」）"));
-            TextView login = PhoneUi.button(this, "去登录", true);
-            login.setOnClickListener(v -> startActivity(new Intent(this, LoginActivity.class)));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.topMargin = PhoneUi.dp(this, 12);
-            content.addView(login, lp);
+            // 未登录只留上面那个「登录」按钮，这里不再重复一个。
+            content.addView(emptyText("登录后才能同步" + TABS[tab]));
             return;
         }
         String owner = account.libraryKey();
