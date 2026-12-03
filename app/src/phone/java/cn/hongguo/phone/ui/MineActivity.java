@@ -61,15 +61,15 @@ public class MineActivity extends Activity {
         root.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 12), PhoneUi.dp(this, 16), 0);
 
         LinearLayout bar = PhoneUi.row(this);
-        TextView back = PhoneUi.button(this, "推荐", false);
+        TextView back = PhoneUi.button(this, "发现", false);
         back.setOnClickListener(v -> finish());
         bar.addView(back);
         bar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        TextView browse = PhoneUi.button(this, "全部剧集", false);
-        browse.setOnClickListener(v -> startActivity(new Intent(this, HomeActivity.class)));
-        LinearLayout.LayoutParams browseLp = new LinearLayout.LayoutParams(-2, -2);
-        browseLp.rightMargin = PhoneUi.dp(this, 8);
-        bar.addView(browse, browseLp);
+        TextView rank = PhoneUi.button(this, "排行榜", false);
+        rank.setOnClickListener(v -> startActivity(new Intent(this, RankingsActivity.class)));
+        LinearLayout.LayoutParams rankLp = new LinearLayout.LayoutParams(-2, -2);
+        rankLp.rightMargin = PhoneUi.dp(this, 8);
+        bar.addView(rank, rankLp);
         TextView search = PhoneUi.button(this, "搜索", false);
         search.setOnClickListener(v -> startActivity(new Intent(this, SearchActivity.class)));
         bar.addView(search);

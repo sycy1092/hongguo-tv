@@ -15,45 +15,40 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import cn.hongguo.tv.account.Account;
 import cn.hongguo.tv.api.Api;
 
 /**
- * 手机首页：竖屏两列海报流，滚到底自动续页。
+ * 发现页：分类 + 排序的两列海报流，滚到底自动续页。
  *
- * 数据走和 TV 版同一个 Api（签名、设备身份、兼容轨道都在 Api 内部），
- * 这里只负责排版与翻页。
+ * 不再一进来就自动播放；想看剧从卡片点进去。
  */
-public class HomeActivity extends Activity {
+public class DiscoverActivity extends Activity {
 
-    private static final String TAG = "HgPhone";
+    private static final String TAG = "HgPhoneDiscover";
     private static final int PAGE_SIZE = 18;
+
+    /** 分类：0 短剧、1 漫剧、2 AI 短剧（和 Api.GENRES 对应）。 */
+    private static final String[] GENRE_NAMES = {"短剧", "漫剧", "AI 短剧"};
+    private static final String[] SORTS = {"hot_score", "online_time"};
+    private static final String[] SORT_NAMES = {"热播", "最新"};
 
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
     private final List<Api.Series> items = new ArrayList<>();
 
     private Api api;
-    private LinearLayout content;
+    private LinearLayout genreRow, sortRow, content;
     private ScrollView scroll;
-    private TextView status;
-    private TextView accountBtn;
-    private TextView moreBtn;
+    private TextView status, moreBtn;
 
-    private int offset;
-    private boolean loading;
-    private boolean hasMore = true;
+    private int genre, sort = 0, offset;
+    private boolean loading, hasMore = true;
     private int generation;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         api = new Api(this);
         buildUi();
-        loadMore();
-    }
-
-    @Override protected void onResume() {
-        super.onResume();
-        updateAccountButton();
+        load(true);
     }
 
     @Override protected void onDestroy() {
@@ -68,22 +63,34 @@ public class HomeActivity extends Activity {
 
         LinearLayout header = PhoneUi.row(this);
         header.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 14),
-                PhoneUi.dp(this, 16), PhoneUi.dp(this, 10));
-        TextView brand = PhoneUi.title(this, "红果短剧", 22);
+                PhoneUi.dp(this, 16), PhoneUi.dp(this, 6));
+        TextView brand = PhoneUi.title(this, "发现", 22);
         brand.setTextColor(PhoneUi.ACCENT);
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView rank = PhoneUi.button(this, "排行榜", false);
+        rank.setOnClickListener(v -> startActivity(new Intent(this, RankingsActivity.class)));
+        header.addView(rank);
         TextView search = PhoneUi.button(this, "搜索", false);
+        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(-2, -2);
+        searchLp.leftMargin = PhoneUi.dp(this, 8);
         search.setOnClickListener(v -> startActivity(new Intent(this, SearchActivity.class)));
-        header.addView(search);
-        accountBtn = PhoneUi.button(this, "我的", false);
-        accountBtn.setOnClickListener(v -> startActivity(new Intent(this, MineActivity.class)));
-        LinearLayout.LayoutParams accountLp = new LinearLayout.LayoutParams(-2, -2);
-        accountLp.leftMargin = PhoneUi.dp(this, 8);
-        header.addView(accountBtn, accountLp);
+        header.addView(search, searchLp);
+        TextView mine = PhoneUi.button(this, "我的", false);
+        LinearLayout.LayoutParams mineLp = new LinearLayout.LayoutParams(-2, -2);
+        mineLp.leftMargin = PhoneUi.dp(this, 8);
+        mine.setOnClickListener(v -> startActivity(new Intent(this, MineActivity.class)));
+        header.addView(mine, mineLp);
         root.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
-        status = PhoneUi.text(this, "正在加载推荐…", 12, PhoneUi.DIM);
-        status.setPadding(PhoneUi.dp(this, 16), 0, PhoneUi.dp(this, 16), PhoneUi.dp(this, 6));
+        genreRow = PhoneUi.row(this);
+        genreRow.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 8), PhoneUi.dp(this, 16), 0);
+        root.addView(genreRow, new LinearLayout.LayoutParams(-1, -2));
+        sortRow = PhoneUi.row(this);
+        sortRow.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 8), PhoneUi.dp(this, 16), PhoneUi.dp(this, 4));
+        root.addView(sortRow, new LinearLayout.LayoutParams(-1, -2));
+
+        status = PhoneUi.text(this, "正在加载…", 12, PhoneUi.DIM);
+        status.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 4), PhoneUi.dp(this, 16), PhoneUi.dp(this, 6));
         root.addView(status);
 
         scroll = new ScrollView(this);
@@ -96,41 +103,75 @@ public class HomeActivity extends Activity {
         scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
             View child = scroll.getChildAt(0);
             if (child == null || loading || !hasMore) return;
-            if (y + scroll.getHeight() >= child.getHeight() - PhoneUi.dp(this, 400)) loadMore();
+            if (y + scroll.getHeight() >= child.getHeight() - PhoneUi.dp(this, 400)) load(false);
         });
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
         setContentView(root);
+        renderTabs();
     }
 
-    private void updateAccountButton() {
-        if (accountBtn != null) accountBtn.setText(Account.load(this).loggedIn() ? "我的" : "登录");
+    private void renderTabs() {
+        genreRow.removeAllViews();
+        for (int i = 0; i < GENRE_NAMES.length; i++) {
+            final int index = i;
+            TextView tab = PhoneUi.button(this, GENRE_NAMES[i], i == genre);
+            tab.setOnClickListener(v -> {
+                if (genre == index) return;
+                genre = index;
+                renderTabs();
+                load(true);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            if (i > 0) lp.leftMargin = PhoneUi.dp(this, 8);
+            genreRow.addView(tab, lp);
+        }
+        sortRow.removeAllViews();
+        for (int i = 0; i < SORT_NAMES.length; i++) {
+            final int index = i;
+            TextView tab = PhoneUi.button(this, SORT_NAMES[i], i == sort);
+            tab.setOnClickListener(v -> {
+                if (sort == index) return;
+                sort = index;
+                renderTabs();
+                load(true);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            if (i > 0) lp.leftMargin = PhoneUi.dp(this, 8);
+            sortRow.addView(tab, lp);
+        }
     }
 
-    private void loadMore() {
+    private void load(boolean reset) {
+        if (reset) {
+            offset = 0;
+            hasMore = true;
+            items.clear();
+            render();
+        }
         if (loading || !hasMore) return;
         loading = true;
         final int request = ++generation;
-        final int start = offset;
+        final int start = offset, selectedGenre = genre;
+        final String sortKey = SORTS[sort];
         status.setText("正在加载…");
         loader.execute(() -> {
             try {
-                Api.BrowsePage page = api.browse(0, "", "hot_score", start, PAGE_SIZE);
+                Api.BrowsePage page = api.browse(selectedGenre, "", sortKey, start, PAGE_SIZE);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed() || request != generation) return;
                     loading = false;
                     offset = page.nextOffset;
                     hasMore = page.hasMore && !page.items.isEmpty();
-                    if (start == 0) items.clear();
                     items.addAll(page.items);
                     render();
                 });
             } catch (Exception error) {
-                Log.w(TAG, "首页加载失败", error);
+                Log.w(TAG, "发现加载失败", error);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed() || request != generation) return;
                     loading = false;
-                    status.setText(error.getMessage() == null ? "推荐暂时加载失败，下拉重试" : error.getMessage());
+                    status.setText(error.getMessage() == null ? "加载失败，换个分类试试" : error.getMessage());
                     if (moreBtn != null) moreBtn.setText("重试");
                 });
             }
@@ -140,17 +181,17 @@ public class HomeActivity extends Activity {
     private void render() {
         content.removeAllViews();
         if (items.isEmpty()) {
-            status.setText("暂时没有推荐内容，稍后再试");
+            status.setText("这个分类暂时没有内容");
             return;
         }
-        status.setText("推荐 · 已加载 " + items.size() + " 部");
+        status.setText(GENRE_NAMES[genre] + " · " + SORT_NAMES[sort] + " · 已加载 " + items.size() + " 部");
         int gap = PhoneUi.dp(this, 10);
         int cardWidth = (PhoneUi.screenWidth(this) - PhoneUi.dp(this, 32) - gap) / 2;
         PhoneUi.fillGrid(this, content, items, 2, gap, cardWidth, this::openDetail);
 
         moreBtn = PhoneUi.button(this, hasMore ? "加载更多" : "没有更多了", false);
         moreBtn.setEnabled(hasMore);
-        moreBtn.setOnClickListener(v -> loadMore());
+        moreBtn.setOnClickListener(v -> load(false));
         LinearLayout footer = PhoneUi.row(this);
         footer.setGravity(Gravity.CENTER);
         footer.setPadding(0, PhoneUi.dp(this, 10), 0, 0);
