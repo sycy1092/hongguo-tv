@@ -527,13 +527,13 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     /**
-     * 竖版片源按偏好铺满或适应；横版片源只有转成横屏才铺满。
+     * 只有竖版片源可以铺满；横版片源一律适应（不管是否全屏）。
      *
-     * 横版片源在竖屏里铺满只会剩下中间一条，没法看，所以那种情况一律适应，
+     * 横版铺满会裁掉两侧、只留中间一条，看电影/漫剧并不合适；所以横版固定适应，
      * 「画面」按钮也隐藏，避免给一个按了没反应的按钮。
      */
     private boolean effectiveFill() {
-        return fillScreen && (videoWidth <= videoHeight || fullscreen);
+        return fillScreen && videoWidth <= videoHeight;
     }
 
     /** 画面模式：铺满（等比裁切填满整屏）↔ 适应（整幅可见，留黑边）。 */
@@ -572,7 +572,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         }
         if (modeBtn != null) {
             modeBtn.setText(fill ? "铺满" : "适应");
-            modeBtn.setVisibility((videoWidth <= videoHeight || fullscreen) ? View.VISIBLE : View.GONE);
+            modeBtn.setVisibility(videoWidth <= videoHeight ? View.VISIBLE : View.GONE);
         }
         if (fullscreenBtn != null) {
             fullscreenBtn.setVisibility(landscape ? View.VISIBLE : View.GONE);
