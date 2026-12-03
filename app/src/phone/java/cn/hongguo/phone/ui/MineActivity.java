@@ -11,6 +11,9 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -41,6 +44,7 @@ public class MineActivity extends Activity {
     private Account account;
     private LibraryRepository library;
     private AccountApi accountApi;
+    private Api api;
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
 
     private LinearLayout tabRow, accountBox, content;
@@ -61,6 +65,8 @@ public class MineActivity extends Activity {
     private static final class Tile {
         String id = "", title = "", cover = "", intro = "", meta = "";
         int count;
+        /** 历史卡片记着上次看到第几集，点卡片直接从这集播。0 表示不是历史条目。 */
+        int episodeNum;
         /** -1 表示这张卡不显示进度条。 */
         int progress = -1;
     }
@@ -69,6 +75,7 @@ public class MineActivity extends Activity {
         super.onCreate(saved);
         library = LibraryRepository.get(this);
         accountApi = new AccountApi(this);
+        api = new Api(this);
         buildUi();
     }
 
@@ -220,6 +227,7 @@ public class MineActivity extends Activity {
             tile.title = record.title;
             tile.cover = record.cover;
             tile.count = record.total;
+            tile.episodeNum = record.episode;
             tile.meta = "看到第 " + record.episode + " 集";
             tile.progress = record.duration > 0
                     ? (int) Math.max(0, Math.min(100, record.position * 100 / record.duration))
@@ -359,7 +367,10 @@ public class MineActivity extends Activity {
         LinearLayout card = PhoneUi.column(this);
         card.setBackground(PhoneUi.rounded(PhoneUi.CARD, 12, this));
         card.setClickable(true);
-        card.setOnClickListener(v -> openDetail(tile));
+        card.setOnClickListener(v -> {
+            if (tile.episodeNum > 0) playFromHistory(tile);
+            else openDetail(tile);
+        });
 
         ImageView image = new ImageView(this);
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -429,6 +440,49 @@ public class MineActivity extends Activity {
                     reservationsLoading = false;
                     reservationsError = "预约列表暂时读不到，稍后再试";
                     if (tab == 2) render();
+                });
+            }
+        });
+    }
+
+    /** 历史卡片点一下直接播上次那一集，不再过详情页。 */
+    private void playFromHistory(final Tile tile) {
+        status.setText("正在打开「" + tile.title + "」第 " + tile.episodeNum + " 集…");
+        loader.execute(() -> {
+            try {
+                JSONArray list = Api.parseEpisodes(api.episodes(tile.id), tile.id);
+                int start = 0;
+                for (int i = 0; i < list.length(); i++) {
+                    JSONObject item = list.optJSONObject(i);
+                    if (item != null && item.optInt("num", i + 1) == tile.episodeNum) {
+                        start = i;
+                        break;
+                    }
+                }
+                final JSONArray payload = list;
+                final int index = start;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    render();
+                    if (payload.length() == 0) {
+                        status.setText("这部剧暂时没有可播放的集数");
+                        return;
+                    }
+                    Intent intent = new Intent(this, PlayerActivity.class);
+                    intent.putExtra(PlayerActivity.EXTRA_SERIES_ID, tile.id);
+                    intent.putExtra(PlayerActivity.EXTRA_TITLE, tile.title);
+                    intent.putExtra(PlayerActivity.EXTRA_COVER, tile.cover);
+                    intent.putExtra(PlayerActivity.EXTRA_EPISODES, payload.toString());
+                    intent.putExtra(PlayerActivity.EXTRA_INDEX,
+                            Math.max(0, Math.min(index, payload.length() - 1)));
+                    // 集号为准：播放器按自己的列表过滤后再定位，避免下标错位。
+                    intent.putExtra(PlayerActivity.EXTRA_NUM, tile.episodeNum);
+                    startActivity(intent);
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    status.setText("打开失败，再点一次试试");
                 });
             }
         });

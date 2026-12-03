@@ -50,6 +50,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     static final String EXTRA_TITLE = "title";
     static final String EXTRA_EPISODES = "episodes";static final String EXTRA_COVER = "cover";
     static final String EXTRA_INDEX = "index";
+    /** 想从第几集开始（按集号，不是下标）；有它时以它为准，避免列表过滤后下标错位。 */
+    static final String EXTRA_NUM = "startNum";
 
     private static final String TAG = "HgPhonePlay";
     private static final int CAP = 1080;
@@ -110,6 +112,21 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         seriesTitle = getIntent().getStringExtra(EXTRA_TITLE);seriesCover = getIntent().getStringExtra(EXTRA_COVER);
         index = Math.max(0, getIntent().getIntExtra(EXTRA_INDEX, 0));
         parseEpisodes(getIntent().getStringExtra(EXTRA_EPISODES));
+        int startNum = getIntent().getIntExtra(EXTRA_NUM, 0);
+        if (startNum > 0) {
+            // 集号为准。列表里偶尔有取不到播放地址的集被过滤掉，所以找不到就取后面最近的一集。
+            int exact = -1, nearest = -1;
+            for (int i = 0; i < episodes.size(); i++) {
+                int num = episodes.get(i).num;
+                if (num == startNum) {
+                    exact = i;
+                    break;
+                }
+                if (num > startNum && nearest < 0) nearest = i;
+            }
+            if (exact >= 0) index = exact;
+            else if (nearest >= 0) index = nearest;
+        }
 
         api = new Api(this);
         cache = new MediaCache(this);
