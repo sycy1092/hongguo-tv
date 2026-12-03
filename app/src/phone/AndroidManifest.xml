@@ -3,7 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!--
-        手机版：竖屏、触摸。
+        手机版：竖屏、触摸。进入就是推荐流（满屏播放，上下滑换剧）。
         首页带普通 LAUNCHER，手机桌面就能看到；电视上也可以装（只是没有
         leanback 入口），不会影响 TV 包。
     -->
@@ -12,16 +12,31 @@
         tools:replace="android:theme">
 
         <activity
-            android:name="cn.hongguo.phone.ui.HomeActivity"
+            android:name="cn.hongguo.phone.ui.RecommendActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTask"
-            android:screenOrientation="portrait">
+            android:screenOrientation="portrait"
+            android:theme="@style/PhonePlayerTheme">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name="cn.hongguo.phone.ui.MineActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait" />
+
+        <activity
+            android:name="cn.hongguo.phone.ui.HomeActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait" />
 
         <activity
             android:name="cn.hongguo.phone.ui.DetailActivity"

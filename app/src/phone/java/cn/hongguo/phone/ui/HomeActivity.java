@@ -76,7 +76,7 @@ public class HomeActivity extends Activity {
         search.setOnClickListener(v -> startActivity(new Intent(this, SearchActivity.class)));
         header.addView(search);
         accountBtn = PhoneUi.button(this, "我的", false);
-        accountBtn.setOnClickListener(v -> startActivity(new Intent(this, LoginActivity.class)));
+        accountBtn.setOnClickListener(v -> startActivity(new Intent(this, MineActivity.class)));
         LinearLayout.LayoutParams accountLp = new LinearLayout.LayoutParams(-2, -2);
         accountLp.leftMargin = PhoneUi.dp(this, 8);
         header.addView(accountBtn, accountLp);

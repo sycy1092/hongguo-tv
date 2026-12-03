@@ -212,6 +212,7 @@ public class DetailActivity extends Activity {
         Intent intent = new Intent(this, PlayerActivity.class);
         intent.putExtra(PlayerActivity.EXTRA_SERIES_ID, seriesId);
         intent.putExtra(PlayerActivity.EXTRA_TITLE, title);
+        intent.putExtra(PlayerActivity.EXTRA_COVER, getIntent().getStringExtra(EXTRA_COVER));
         JSONArray list = new JSONArray();
         for (JSONObject item : episodes) list.put(item);
         intent.putExtra(PlayerActivity.EXTRA_EPISODES, list.toString());

@@ -33,7 +33,7 @@ import java.util.Locale;
 
 import cn.hongguo.tv.api.Api;
 import cn.hongguo.tv.cache.MediaCache;
-import cn.hongguo.tv.cache.PlayProgress;
+
 import cn.hongguo.tv.media.EpisodePreparer;
 import cn.hongguo.tv.media.PreparationCancellation;
 import cn.hongguo.tv.media.TrackPicker;
@@ -48,7 +48,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     static final String EXTRA_SERIES_ID = "seriesId";
     static final String EXTRA_TITLE = "title";
-    static final String EXTRA_EPISODES = "episodes";
+    static final String EXTRA_EPISODES = "episodes";static final String EXTRA_COVER = "cover";
     static final String EXTRA_INDEX = "index";
 
     private static final String TAG = "HgPhonePlay";
@@ -65,10 +65,10 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     private Api api;
     private MediaCache cache;
-    private PlayProgress progress;
+
     private EpisodePreparer preparer;
 
-    private String seriesId, seriesTitle;
+    private String seriesId, seriesTitle, seriesCover = "";
     private int index;
 
     private SurfaceView surfaceView;
@@ -91,13 +91,13 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         seriesId = getIntent().getStringExtra(EXTRA_SERIES_ID);
-        seriesTitle = getIntent().getStringExtra(EXTRA_TITLE);
+        seriesTitle = getIntent().getStringExtra(EXTRA_TITLE);seriesCover = getIntent().getStringExtra(EXTRA_COVER);
         index = Math.max(0, getIntent().getIntExtra(EXTRA_INDEX, 0));
         parseEpisodes(getIntent().getStringExtra(EXTRA_EPISODES));
 
         api = new Api(this);
         cache = new MediaCache(this);
-        progress = new PlayProgress(this);
+
         preparer = new EpisodePreparer(cache);
 
         buildUi();
@@ -463,7 +463,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 if (media.getVideoWidth() > 0 && media.getVideoHeight() > 0) {
                     setStageAspect(media.getVideoWidth(), media.getVideoHeight());
                 }
-                long resume = progress.resumeAt(seriesId, currentNum(), media.getDuration());
+                long resume = PhoneProgress.resumeAt(this, seriesId, currentNum(), media.getDuration());
                 if (resume > 0) media.seekTo((int) resume);
                 media.start();
                 statusView.setVisibility(View.GONE);
@@ -537,7 +537,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private void saveProgress() {
         if (player == null || episodes.isEmpty()) return;
         try {
-            progress.save(seriesId, currentNum(), player.getCurrentPosition());
+            PhoneProgress.save(this, seriesId, seriesTitle, seriesCover, currentNum(), player.getCurrentPosition(), player.getDuration());
         } catch (IllegalStateException ignored) {
             // 已释放。
         }
@@ -549,7 +549,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         if (player != null) {
             try { duration = player.getDuration(); } catch (IllegalStateException ignored) { }
         }
-        progress.save(seriesId, currentNum(), Math.max(0, duration - 1000));
+        PhoneProgress.save(this, seriesId, seriesTitle, seriesCover, currentNum(), Math.max(0, duration - 1000), duration);
     }
 
     private void releasePlayer() {

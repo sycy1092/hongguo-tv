@@ -212,6 +212,8 @@ public class LoginActivity extends Activity {
                     loginBtn.setEnabled(true);
                     if (ok) {
                         status.setText("登录成功");
+                        // 登录后立刻同步收藏和观看历史（预约接口还没接）。
+                        cn.hongguo.tv.cache.LibraryRepository.get(this).sync(true);
                         finish();
                     } else {
                         status.setText(failure == null ? "登录失败，请重试" : failure);
