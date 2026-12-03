@@ -19,7 +19,9 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import cn.hongguo.tv.account.Account;
 import cn.hongguo.tv.api.Api;
+import cn.hongguo.tv.cache.LibraryRepository;
 import cn.hongguo.tv.cache.PlayProgress;
 import cn.hongguo.tv.ui.ImageLoader;
 
@@ -36,10 +38,13 @@ public class DetailActivity extends Activity {
 
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
     private Api api;
+    private LibraryRepository library;
     private String seriesId, title;
     private LinearLayout episodeBox;
     private TextView status;
     private TextView resumeBtn;
+    private TextView favoriteBtn;
+    private boolean favorite, favoriteBusy;
     private final List<JSONObject> episodes = new ArrayList<>();
 
     @Override protected void onCreate(Bundle saved) {
@@ -47,6 +52,7 @@ public class DetailActivity extends Activity {
         seriesId = getIntent().getStringExtra(EXTRA_ID);
         title = getIntent().getStringExtra(EXTRA_TITLE);
         api = new Api(this);
+        library = LibraryRepository.get(this);
         buildUi();
         loadEpisodes();
     }
@@ -56,6 +62,61 @@ public class DetailActivity extends Activity {
         // 从播放页回来时进度已经变了：重新画一次选集，高亮才不会停在旧的那一集。
         if (!episodes.isEmpty()) renderEpisodes();
         updateResume();
+        refreshFavorite();
+    }
+
+    /** 收藏状态：登录后向云端核对一次，未登录就是未收藏。 */
+    private void refreshFavorite() {
+        if (library == null || seriesId == null) return;
+        library.loadFavorite(series(), result -> {
+            if (isFinishing() || isDestroyed()) return;
+            favorite = result.known && result.enabled;
+            renderFavoriteButton();
+        });
+    }
+
+    private void toggleFavorite() {
+        if (seriesId == null || favoriteBusy) return;
+        if (!Account.load(this).loggedIn()) {
+            status.setText("收藏需要先登录");
+            startActivity(new Intent(this, LoginActivity.class));
+            return;
+        }
+        favoriteBusy = true;
+        favoriteBtn.setEnabled(false);
+        final boolean desired = !favorite;
+        library.favorite(series(), desired, result -> {
+            if (isFinishing() || isDestroyed()) return;
+            favoriteBusy = false;
+            favoriteBtn.setEnabled(true);
+            if (!result.known) {
+                status.setText(result.error == null || result.error.isEmpty() ? "收藏暂时没成功，请重试" : result.error);
+                return;
+            }
+            favorite = result.enabled;
+            status.setText(favorite ? "已加入收藏" : "已取消收藏");
+            renderFavoriteButton();
+        });
+    }
+
+    private void renderFavoriteButton() {
+        if (favoriteBtn == null) return;
+        favoriteBtn.setText(favorite ? "★ 已收藏" : "☆ 收藏");
+        favoriteBtn.setBackground(favorite
+                ? PhoneUi.rounded(PhoneUi.ACCENT, 10, this)
+                : PhoneUi.rounded(PhoneUi.CARD, 10, 0x33FFFFFF, this));
+        favoriteBtn.setTextColor(favorite ? 0xFF17181C : PhoneUi.TEXT);
+    }
+
+    /** 收藏接口要整条剧集信息，用进来的 Intent 参数拼一份。 */
+    private Api.Series series() {
+        Api.Series series = new Api.Series();
+        series.seriesId = seriesId;
+        series.title = title == null ? "" : title;
+        series.cover = getIntent().getStringExtra(EXTRA_COVER);
+        if (series.cover == null) series.cover = "";
+        series.episodeCount = getIntent().getIntExtra(EXTRA_COUNT, 0);
+        return series;
     }
 
     @Override protected void onDestroy() {
@@ -72,6 +133,10 @@ public class DetailActivity extends Activity {
         TextView back = PhoneUi.button(this, "返回", false);
         back.setOnClickListener(v -> finish());
         bar.addView(back);
+        bar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        favoriteBtn = PhoneUi.button(this, "☆ 收藏", false);
+        favoriteBtn.setOnClickListener(v -> toggleFavorite());
+        bar.addView(favoriteBtn);
         root.addView(bar);
 
         ScrollView scroll = new ScrollView(this);
