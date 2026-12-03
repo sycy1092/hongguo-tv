@@ -19,6 +19,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -35,6 +36,7 @@ import java.util.Locale;
 import cn.hongguo.tv.account.Account;
 import cn.hongguo.tv.api.Api;
 import cn.hongguo.tv.cache.LibraryRepository;
+import cn.hongguo.tv.ui.ImageLoader;
 import cn.hongguo.tv.cache.MediaCache;
 
 import cn.hongguo.tv.media.EpisodePreparer;
@@ -51,6 +53,10 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     static final String EXTRA_SERIES_ID = "seriesId";
     static final String EXTRA_TITLE = "title";
+    static final String EXTRA_INTRO = "intro";
+    static final String EXTRA_COUNT = "episodeCount";
+    static final String EXTRA_HOT = "hot";
+    static final String EXTRA_CATEGORY = "category";
     static final String EXTRA_EPISODES = "episodes";static final String EXTRA_COVER = "cover";
     static final String EXTRA_INDEX = "index";
     /** 想从第几集开始（按集号，不是下标）；有它时以它为准，避免列表过滤后下标错位。 */
@@ -76,6 +82,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private EpisodePreparer preparer;
 
     private String seriesId, seriesTitle, seriesCover = "";
+    private String seriesIntro = "", seriesHot = "", seriesCategory = "";
+    private int seriesCount;
     private int index;
 
     private SurfaceView surfaceView;
@@ -112,7 +120,12 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         seriesId = getIntent().getStringExtra(EXTRA_SERIES_ID);
-        seriesTitle = getIntent().getStringExtra(EXTRA_TITLE);seriesCover = getIntent().getStringExtra(EXTRA_COVER);
+        seriesTitle = getIntent().getStringExtra(EXTRA_TITLE);
+        seriesCover = getIntent().getStringExtra(EXTRA_COVER);
+        seriesIntro = orEmpty(getIntent().getStringExtra(EXTRA_INTRO));
+        seriesHot = orEmpty(getIntent().getStringExtra(EXTRA_HOT));
+        seriesCategory = orEmpty(getIntent().getStringExtra(EXTRA_CATEGORY));
+        seriesCount = getIntent().getIntExtra(EXTRA_COUNT, 0);
         index = Math.max(0, getIntent().getIntExtra(EXTRA_INDEX, 0));
         parseEpisodes(getIntent().getStringExtra(EXTRA_EPISODES));
         int startNum = getIntent().getIntExtra(EXTRA_NUM, 0);
@@ -221,6 +234,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1);
         titleLp.leftMargin = PhoneUi.dp(this, 10);
+        titleView.setOnClickListener(v -> showSeriesInfo());
         topBar.addView(titleView, titleLp);
         // 列表页点卡片直接开播后，详情页不再是必经之路，收藏入口放到播放页顶上。
         favoriteBtn = PhoneUi.button(this, "☆ 收藏", false);
@@ -358,7 +372,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private void updateTitle() {
         if (episodes.isEmpty()) return;
         int num = episodes.get(Math.min(index, episodes.size() - 1)).num;
-        titleView.setText((seriesTitle == null ? "" : seriesTitle + "  ") + "第 " + num + " 集");
+        titleView.setText((seriesTitle == null ? "" : seriesTitle + " ›") + "   第 " + num + " 集");
     }
 
     private void setControlsVisible(boolean visible) {
@@ -740,6 +754,120 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             Log.w(TAG, "播放器初始化失败", error);
             statusView.setText("播放失败，请重试");
         }
+    }
+
+    private static String orEmpty(String value) {
+        return value == null ? "" : value;
+    }
+
+    /** 点标题弹出剧集信息：封面、集数、热度、简介、标签，顺手带收藏和继续播放。 */
+    private void showSeriesInfo() {
+        if (seriesId == null || seriesId.isEmpty()) return;
+        ui.removeCallbacks(hideControls);
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout panel = PhoneUi.column(this);
+        panel.setBackground(PhoneUi.rounded(0xFF191C22, 16, 0xFF2A2E36, this));
+        panel.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 14),
+                PhoneUi.dp(this, 16), PhoneUi.dp(this, 16));
+
+        LinearLayout head = PhoneUi.row(this);
+        ImageView cover = new ImageView(this);
+        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        cover.setBackgroundColor(0xFF23262E);
+        int coverWidth = PhoneUi.dp(this, 84);
+        head.addView(cover, new LinearLayout.LayoutParams(coverWidth, Math.round(coverWidth * 4f / 3f)));
+        ImageLoader.load(cover, seriesCover);
+
+        LinearLayout copy = PhoneUi.column(this);
+        copy.setPadding(PhoneUi.dp(this, 12), 0, 0, 0);
+        TextView name = PhoneUi.title(this, seriesTitle == null ? "" : seriesTitle, 17);
+        name.setMaxLines(2);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        copy.addView(name);
+        StringBuilder meta = new StringBuilder();
+        int count = seriesCount > 0 ? seriesCount : episodes.size();
+        if (count > 0) meta.append("全 ").append(count).append(" 集");
+        if (!seriesHot.isEmpty()) meta.append(meta.length() > 0 ? " · " : "").append(seriesHot);
+        if (meta.length() > 0) {
+            TextView metaView = PhoneUi.text(this, meta.toString(), 12, PhoneUi.DIM);
+            metaView.setPadding(0, PhoneUi.dp(this, 6), 0, 0);
+            copy.addView(metaView);
+        }
+        head.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+        panel.addView(head);
+
+        LinearLayout actions = PhoneUi.row(this);
+        actions.setPadding(0, PhoneUi.dp(this, 14), 0, 0);
+        TextView favorite = PhoneUi.button(this, "☆ 收藏", false);
+        favorite.setOnClickListener(v -> {
+            dialog.dismiss();
+            toggleFavorite();
+        });
+        actions.addView(favorite, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView play = PhoneUi.button(this, "继续播放 第 " + currentNum() + " 集", true);
+        play.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(0, -2, 1);
+        playLp.leftMargin = PhoneUi.dp(this, 10);
+        actions.addView(play, playLp);
+        panel.addView(actions);
+
+        if (!seriesCategory.isEmpty()) {
+            TextView section = PhoneUi.title(this, "标签", 14);
+            section.setPadding(0, PhoneUi.dp(this, 16), 0, PhoneUi.dp(this, 6));
+            panel.addView(section);
+            LinearLayout tags = PhoneUi.row(this);
+            for (String tag : seriesCategory.split("[·,，/]")) {
+                String clean = tag.trim();
+                if (clean.isEmpty()) continue;
+                TextView chip = PhoneUi.text(this, clean, 11, PhoneUi.DIM);
+                chip.setBackground(PhoneUi.rounded(0xFF23262E, 10, 0x22FFFFFF, this));
+                chip.setPadding(PhoneUi.dp(this, 10), PhoneUi.dp(this, 5),
+                        PhoneUi.dp(this, 10), PhoneUi.dp(this, 5));
+                LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-2, -2);
+                chipLp.rightMargin = PhoneUi.dp(this, 8);
+                tags.addView(chip, chipLp);
+            }
+            panel.addView(tags);
+        }
+
+        TextView introTitle = PhoneUi.title(this, "基本信息", 14);
+        introTitle.setPadding(0, PhoneUi.dp(this, 16), 0, PhoneUi.dp(this, 6));
+        panel.addView(introTitle);
+        final TextView intro = PhoneUi.text(this,
+                seriesIntro.isEmpty() ? "暂无简介" : seriesIntro, 12, PhoneUi.DIM);
+        intro.setLineSpacing(PhoneUi.dp(this, 3), 1f);
+        intro.setMaxLines(4);
+        intro.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        panel.addView(intro);
+        if (seriesIntro.length() > 60) {
+            TextView more = PhoneUi.text(this, "展开", 12, PhoneUi.ACCENT);
+            more.setPadding(0, PhoneUi.dp(this, 6), 0, 0);
+            more.setOnClickListener(v -> {
+                boolean expanded = intro.getMaxLines() == Integer.MAX_VALUE;
+                intro.setMaxLines(expanded ? 4 : Integer.MAX_VALUE);
+                intro.setEllipsize(expanded ? android.text.TextUtils.TruncateAt.END : null);
+                more.setText(expanded ? "展开" : "收起");
+            });
+            panel.addView(more);
+        }
+
+        scroll.addView(panel, new ScrollView.LayoutParams(-1, -2));
+        dialog.setContentView(scroll);
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.dimAmount = 0.55f;
+            params.gravity = Gravity.CENTER;
+            params.width = Math.round(getResources().getDisplayMetrics().widthPixels * 0.9f);
+            params.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            window.setAttributes(params);
+        }
+        dialog.setOnDismissListener(d -> scheduleHide());
     }
 
     /** 播放页收藏开关：未登录先引导登录，登录后写云端并同步本机。 */

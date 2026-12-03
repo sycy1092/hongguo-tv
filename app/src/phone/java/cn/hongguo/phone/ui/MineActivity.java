@@ -372,8 +372,7 @@ public class MineActivity extends Activity {
         card.setOnClickListener(v -> {
             if (tile.kind == 0) playFromHistory(tile);
             else if (tile.playable) {
-                PhonePlay.open(this, api, tile.id, tile.title, tile.cover,
-                        message -> status.setText(message));
+                PhonePlay.open(this, api, tileSeries(tile), message -> status.setText(message));
             } else {
                 // 预约里还没上线的那几部没有可播集数，进详情看预计上线时间。
                 openDetail(tile);
@@ -566,6 +565,17 @@ public class MineActivity extends Activity {
                 status.setText(tile.kind == 1 ? "已取消收藏" : "已取消预约");
             });
         });
+    }
+
+    /** 卡片数据转成 Api.Series，直接播和信息弹窗都用得上。 */
+    private Api.Series tileSeries(Tile tile) {
+        Api.Series series = new Api.Series();
+        series.seriesId = tile.id;
+        series.title = tile.title;
+        series.cover = tile.cover;
+        series.intro = tile.intro;
+        series.episodeCount = tile.count;
+        return series;
     }
 
     private void openDetail(Tile tile) {

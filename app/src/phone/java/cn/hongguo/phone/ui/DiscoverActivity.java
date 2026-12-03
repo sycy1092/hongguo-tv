@@ -183,7 +183,7 @@ public class DiscoverActivity extends Activity {
 
     /** 点卡片直接开播，不过详情页；取不到集数时把原因显示在状态行。 */
     private void openDetail(Api.Series series) {
-        PhonePlay.open(this, api, series.seriesId, series.title, series.cover, message -> {
+        PhonePlay.open(this, api, series, message -> {
             if (status != null) status.setText(message);
         });
     }

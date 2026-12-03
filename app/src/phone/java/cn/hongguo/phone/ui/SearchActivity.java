@@ -167,7 +167,7 @@ public class SearchActivity extends Activity {
         int cardWidth = (PhoneUi.screenWidth(this) - PhoneUi.dp(this, 28) - gap) / 2;
         PhoneUi.fillGrid(this, results, items, 2, gap, cardWidth, series -> {
             // 搜索结果点一下直接开播。
-            PhonePlay.open(this, api, series.seriesId, series.title, series.cover,
+            PhonePlay.open(this, api, series,
                     message -> status.setText(message));
         });
         if (results.getChildCount() > 0) results.setGravity(Gravity.TOP);

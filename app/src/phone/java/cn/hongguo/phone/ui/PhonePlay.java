@@ -24,13 +24,12 @@ final class PhonePlay {
 
     private PhonePlay() {}
 
-    static void open(final Activity activity, final Api api, final String seriesId,
-                     final String title, final String cover, final Fail fail) {
+    static void open(final Activity activity, final Api api, final Api.Series series, final Fail fail) {
         final Handler ui = new Handler(Looper.getMainLooper());
-        final int last = new PlayProgress(activity).episode(seriesId);
+        final int last = new PlayProgress(activity).episode(series.seriesId);
         new Thread(() -> {
             try {
-                JSONArray list = Api.parseEpisodes(api.episodes(seriesId), seriesId);
+                JSONArray list = Api.parseEpisodes(api.episodes(series.seriesId), series.seriesId);
                 ui.post(() -> {
                     if (activity.isFinishing() || activity.isDestroyed()) return;
                     if (list.length() == 0) {
@@ -38,9 +37,13 @@ final class PhonePlay {
                         return;
                     }
                     Intent intent = new Intent(activity, PlayerActivity.class);
-                    intent.putExtra(PlayerActivity.EXTRA_SERIES_ID, seriesId);
-                    intent.putExtra(PlayerActivity.EXTRA_TITLE, title);
-                    intent.putExtra(PlayerActivity.EXTRA_COVER, cover);
+                    intent.putExtra(PlayerActivity.EXTRA_SERIES_ID, series.seriesId);
+                    intent.putExtra(PlayerActivity.EXTRA_TITLE, series.title);
+                    intent.putExtra(PlayerActivity.EXTRA_COVER, series.cover);
+                    intent.putExtra(PlayerActivity.EXTRA_INTRO, series.intro);
+                    intent.putExtra(PlayerActivity.EXTRA_COUNT, series.episodeCount);
+                    intent.putExtra(PlayerActivity.EXTRA_HOT, series.hot);
+                    intent.putExtra(PlayerActivity.EXTRA_CATEGORY, series.category);
                     intent.putExtra(PlayerActivity.EXTRA_EPISODES, list.toString());
                     intent.putExtra(PlayerActivity.EXTRA_INDEX, 0);
                     if (last > 0) intent.putExtra(PlayerActivity.EXTRA_NUM, last);
