@@ -58,13 +58,23 @@ public class LoginActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
-        if (!Account.load(this).loggedIn()) startQr();
+        // 扫码通常是在同一台手机上用红果 App 扫的，扫完我们会从后台回来：
+        // 已经登录就直接收尾；还没登录就沿用原来那张二维码，不能重新生成
+        // （重新生成等于把刚扫的那张作废，表现就是"扫了没反应"）。
+        if (Account.load(this).loggedIn()) {
+            stopQr();
+            if (status != null) status.setText("扫码登录成功");
+            cn.hongguo.tv.cache.LibraryRepository.get(this).sync(true);
+            finish();
+            return;
+        }
+        if (qr == null) startQr();
     }
 
     @Override protected void onPause() {
         super.onPause();
+        // 只停界面刷新，轮询继续：切到红果 App 扫码期间也要能收到确认。
         foreground = false;
-        stopQr();
     }
 
     @Override protected void onDestroy() {
@@ -189,6 +199,13 @@ public class LoginActivity extends Activity {
     }
 
     private void renderQr(QrLoginManager.State state) {
+        if (cn.hongguo.tv.BuildConfig.DEBUG) {
+            try {
+                java.io.FileWriter w = new java.io.FileWriter(new java.io.File(getFilesDir(), "qr.log"), true);
+                w.write("state=" + state.status + " msg=" + state.message + " image=" + (state.imageBytes == null ? 0 : state.imageBytes.length) + "\n");
+                w.close();
+            } catch (Exception ignored) { }
+        }
         if (qrStatus != null) qrStatus.setText(state.message);
         if ("confirmed".equals(state.status)) {
             stopQr();
