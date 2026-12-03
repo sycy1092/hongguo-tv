@@ -366,6 +366,24 @@ public final class AccountApi {
         return out;
     }
 
+    /**
+     * 账号的「预约」列表（一页 20 条）。
+     *
+     * @param online false = 待上线，true = 已上线
+     */
+    public JSONObject subscribeList(Account a, boolean online, int offset) throws IOException {
+        Map<String, String> q = new LinkedHashMap<String, String>();
+        q.put("limit", "20");
+        q.put("offset", String.valueOf(Math.max(0, offset)));
+        q.put("subscribe_offset", String.valueOf(Math.max(0, offset)));
+        q.put("tab_type", "13");
+        q.put("subscribe_order_type", "0");
+        q.put("swipe_type", "0");
+        q.put("need_calendar_schema", "false");
+        q.put("is_online", online ? "true" : "false");
+        return contentCall("GET", "/reading/user/subscribe/list/v1/", q, a);
+    }
+
     // ------------------------------------------------------- 请求基础设施
 
     private static final class PassportReply {
