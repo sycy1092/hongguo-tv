@@ -1,6 +1,7 @@
 package cn.hongguo.phone.ui;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -67,6 +68,8 @@ public class MineActivity extends Activity {
         int count;
         /** 历史卡片记着上次看到第几集，点卡片直接从这集播。0 表示不是历史条目。 */
         int episodeNum;
+        /** 0 = 历史，1 = 收藏，2 = 预约。决定删除时走哪条路径。 */
+        int kind;
         /** -1 表示这张卡不显示进度条。 */
         int progress = -1;
     }
@@ -228,6 +231,7 @@ public class MineActivity extends Activity {
             tile.cover = record.cover;
             tile.count = record.total;
             tile.episodeNum = record.episode;
+            tile.kind = 0;
             tile.meta = "看到第 " + record.episode + " 集";
             tile.progress = record.duration > 0
                     ? (int) Math.max(0, Math.min(100, record.position * 100 / record.duration))
@@ -252,6 +256,7 @@ public class MineActivity extends Activity {
             tile.intro = series.intro;
             tile.count = series.episodeCount;
             tile.meta = series.episodeCount > 0 ? "共 " + series.episodeCount + " 集" : "";
+            tile.kind = 1;
             tiles.add(tile);
         }
         renderGrid(tiles);
@@ -309,6 +314,7 @@ public class MineActivity extends Activity {
                 tile.title = item.title;
                 tile.cover = item.cover;
                 tile.count = item.episodeCount;
+                tile.kind = 2;
                 tile.meta = item.online
                         ? (item.episodeCount > 0 ? "已上线 · 共 " + item.episodeCount + " 集" : "已上线")
                         : reservationMeta(item);
@@ -372,11 +378,26 @@ public class MineActivity extends Activity {
             else openDetail(tile);
         });
 
+        int coverWidth = cardWidth;
+        int coverHeight = Math.round(cardWidth * 4f / 3f);
+        FrameLayout cover = new FrameLayout(this);
         ImageView image = new ImageView(this);
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
         image.setBackgroundColor(0xFF23262E);
-        card.addView(image, new LinearLayout.LayoutParams(cardWidth, Math.round(cardWidth * 4f / 3f)));
+        cover.addView(image, new FrameLayout.LayoutParams(coverWidth, coverHeight));
         ImageLoader.load(image, tile.cover);
+
+        TextView remove = PhoneUi.text(this, "✕", 12, 0xFFFFFFFF);
+        remove.setGravity(Gravity.CENTER);
+        remove.setBackground(PhoneUi.rounded(0x99000000, 14, this));
+        remove.setOnClickListener(v -> confirmRemove(tile));
+        FrameLayout.LayoutParams removeLp = new FrameLayout.LayoutParams(
+                PhoneUi.dp(this, 28), PhoneUi.dp(this, 28), Gravity.TOP | Gravity.END);
+        removeLp.topMargin = PhoneUi.dp(this, 6);
+        removeLp.rightMargin = PhoneUi.dp(this, 6);
+        cover.addView(remove, removeLp);
+
+        card.addView(cover, new LinearLayout.LayoutParams(coverWidth, coverHeight));
 
         TextView name = PhoneUi.text(this, tile.title, 13, PhoneUi.TEXT);
         name.setMaxLines(2);
@@ -485,6 +506,63 @@ public class MineActivity extends Activity {
                     status.setText("打开失败，再点一次试试");
                 });
             }
+        });
+    }
+
+    private void confirmRemove(final Tile tile) {
+        String what = tile.kind == 1 ? "收藏" : tile.kind == 2 ? "预约" : "观看记录";
+        new AlertDialog.Builder(this)
+                .setMessage("删除这条" + what + "？\n" + tile.title)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除", (dialog, which) -> removeTile(tile))
+                .show();
+    }
+
+    /** 历史只删本机（带墓碑，云端旧记录不会把它顶回来）；收藏和预约还要通知云端。 */
+    private void removeTile(final Tile tile) {
+        final String owner = account.libraryKey();
+        if (tile.kind == 0) {
+            HistoryStore.get(this).remove(owner, tile.id);
+            render();
+            return;
+        }
+        final Account snapshot = account;
+        status.setText("正在删除…");
+        loader.execute(() -> {
+            String error = "";
+            try {
+                if (tile.kind == 1) {
+                    accountApi.setFavorite(snapshot, tile.id, false);
+                    Api.Series series = new Api.Series();
+                    series.seriesId = tile.id;
+                    series.title = tile.title;
+                    series.cover = tile.cover;
+                    series.episodeCount = tile.count;
+                    HistoryStore.get(this).favorite(owner, series, false);
+                } else {
+                    accountApi.setReservation(snapshot, tile.id, false);
+                }
+            } catch (Exception failure) {
+                error = failure.getMessage() == null ? "删除失败" : failure.getMessage();
+            }
+            final String message = error;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (!message.isEmpty()) {
+                    render();
+                    status.setText("删除失败：" + message);
+                    return;
+                }
+                if (tile.kind == 2) {
+                    List<Reservations.Item> left = new ArrayList<>();
+                    for (Reservations.Item item : reservations) {
+                        if (!item.id.equals(tile.id)) left.add(item);
+                    }
+                    reservations = left;
+                }
+                render();
+                status.setText(tile.kind == 1 ? "已取消收藏" : "已取消预约");
+            });
         });
     }
 

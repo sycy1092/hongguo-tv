@@ -333,6 +333,38 @@ public final class AccountApi {
         return true;
     }
 
+    /**
+     * 预约 / 取消预约。
+     *
+     * 走的是手机客户端自己的接口（PC 端同样只读，写入开关没打开），所以成功与否
+     * 完全看上游返回；失败时把上游 code 抛出去，别静默当成成功。
+     */
+    public boolean setReservation(Account a, String itemId, boolean reserve) throws IOException {
+        guard(a);
+        if (!a.loggedIn()) {
+            throw new IOException("未登录");
+        }
+        JSONObject body = new JSONObject();
+        try {
+            body.put("item_id", Long.parseLong(itemId));
+            body.put("item_type", 1);
+            // 1 = 预约，2 = 取消
+            body.put("op_type", reserve ? 1 : 2);
+            body.put("wish_list_all_del", 0);
+            JSONObject shark = new JSONObject();
+            shark.put("enter_from", "BulletActivity");
+            shark.put("previous_page", "MainFragmentActivity");
+            shark.put("page_list", "MainFragmentActivity,BulletActivity");
+            body.put("shark_param", shark);
+        } catch (Exception e) {
+            throw new IOException("预约参数构造失败");
+        }
+        JSONObject j = contentPost("/reading/bookapi/search/uncover_subscribe/v", body, a);
+        guard(a);
+        if (!ok(j)) throw new IOException(errText(j));
+        return true;
+    }
+
     /** 云端收藏列表（只有 id，标题/封面要另外补）。 */
     public List<String> favorites() throws IOException {
         return favorites(Account.load(context));
