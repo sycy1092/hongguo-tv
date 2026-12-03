@@ -53,6 +53,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     private static final String TAG = "HgPhonePlay";
     private static final int CAP = 1080;
+    private static final float[] SPEEDS = {0.75f, 1f, 1.25f, 1.5f, 2f, 3f};
+    private static final String PREFS = "hg_phone_prefs";
     private static final long CONTROLS_IDLE_MS = 4000;
 
     private static final class Episode {
@@ -88,6 +90,11 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     /** 最近一次视频的真实宽高，横竖屏切换后按它重新摆画面。 */
     private int videoWidth, videoHeight;
     private boolean fullscreen;
+    /** 本集是不是自动连播过来的（用来决定"没有清晰度"时跳过还是报错）。 */
+    private boolean automaticAdvance;
+    private EpisodePrefetcher prefetcher;
+    private TextView speedBtn;
+    private float speed = 1f;
     private final Runnable hideControls = () -> setControlsVisible(false);
 
     @Override protected void onCreate(Bundle saved) {
@@ -102,6 +109,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         cache = new MediaCache(this);
 
         preparer = new EpisodePreparer(cache);
+        prefetcher = new EpisodePrefetcher(api, cache, preparer);
+        speed = getSharedPreferences(PREFS, MODE_PRIVATE).getFloat("speed", 1f);
 
         buildUi();
         if (episodes.isEmpty()) {
@@ -115,6 +124,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         super.onPause();
         saveProgress();
         if (player != null && player.isPlaying()) player.pause();
+        if (prefetcher != null) prefetcher.cancel();
         setControlsVisible(true);
     }
 
@@ -122,6 +132,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         super.onDestroy();
         saveProgress();
         loadGeneration++;
+        if (prefetcher != null) prefetcher.cancel();
         if (preparation != null) preparation.cancel();
         releasePlayer();
         preparer = null;
@@ -199,6 +210,12 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         seekLp.leftMargin = PhoneUi.dp(this, 8);
         seekLp.rightMargin = PhoneUi.dp(this, 8);
         progressRow.addView(seekBar, seekLp);
+        speedBtn = PhoneUi.text(this, formatSpeed(speed), 12, PhoneUi.ACCENT);
+        speedBtn.setPadding(PhoneUi.dp(this, 8), PhoneUi.dp(this, 4),
+                PhoneUi.dp(this, 8), PhoneUi.dp(this, 4));
+        speedBtn.setBackground(PhoneUi.rounded(PhoneUi.CARD, 8, 0x33FFFFFF, this));
+        speedBtn.setOnClickListener(v -> cycleSpeed());
+        progressRow.addView(speedBtn);
         bottomBar.addView(progressRow);
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
@@ -452,6 +469,9 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         updateTitle();
         saveProgress();
         releasePlayer();
+        if (prefetcher != null) prefetcher.cancel();
+        final boolean auto = automaticAdvance;
+        automaticAdvance = false;
 
         final Episode episode = episodes.get(position);
         final int request = ++loadGeneration;
@@ -464,22 +484,22 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
         new Thread(() -> {
             try {
-                JSONObject model = api.videoModel(episode.vid);
-                JSONObject videoModel = Api.findVideoModel(model, episode.vid);
-                if (videoModel == null) {
-                    fail(request, "取流失败，请稍后重试");
-                    return;
-                }
                 TrackPicker.Track track;
                 try {
-                    track = TrackPicker.pick(videoModel, CAP);
-                } catch (TrackPicker.NoDecodableTrackException noTrack) {
-                    JSONObject compatible = api.compatibleVideoModel(videoModel, episode.vid);
-                    JSONObject compatibleModel = compatible == null ? null
-                            : Api.findVideoModel(compatible, episode.vid);
-                    if (compatibleModel == null) compatibleModel = compatible;
-                    if (compatibleModel == null) throw noTrack;
-                    track = TrackPicker.pick(compatibleModel, CAP);
+                    track = PhoneTracks.pick(api, episode.vid);
+                } catch (PhoneTracks.Unavailable unavailable) {
+                    // 自动连播时遇到没有可解码清晰度的集，跳过它继续往下播，别停在这里。
+                    if (auto && index + 1 < episodes.size()) {
+                        post(request, () -> {
+                            statusView.setVisibility(View.VISIBLE);
+                            statusView.setText("第 " + episode.num + " 集没有可用清晰度，已跳到下一集");
+                            automaticAdvance = true;
+                            play(index + 1);
+                        });
+                        return;
+                    }
+                    fail(request, "这集没有手机能解码的清晰度，换一集试试");
+                    return;
                 }
                 if (request != loadGeneration || cancellation.cancelled()) return;
                 final TrackPicker.Track selected = track;
@@ -498,7 +518,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     @Override public void onError(String message) {
                         fail(request, message);
                     }
-                }, () -> TrackPicker.pick(Api.findVideoModel(api.videoModel(episode.vid), episode.vid), CAP));
+                }, () -> PhoneTracks.pick(api, episode.vid));
             } catch (Exception error) {
                 Log.w(TAG, "准备失败", error);
                 fail(request, error.getMessage() == null || error.getMessage().isEmpty()
@@ -534,11 +554,13 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 long resume = PhoneProgress.resumeAt(this, seriesId, currentNum(), media.getDuration());
                 if (resume > 0) media.seekTo((int) resume);
                 media.start();
+                applySpeed(media);
                 statusView.setVisibility(View.GONE);
                 playPause.setText("暂停");
                 seekBar.setMax(media.getDuration());
                 scheduleHide();
                 tick();
+                startPrefetch();
             });
             mp.setOnCompletionListener(media -> onEpisodeEnd());
             mp.setOnErrorListener((media, what, extra) -> {
@@ -560,6 +582,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private void onEpisodeEnd() {
         saveProgressAtDuration();
         if (index + 1 < episodes.size()) {
+            automaticAdvance = true;
             play(index + 1);
         } else {
             statusView.setVisibility(View.VISIBLE);
@@ -567,6 +590,50 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             playPause.setText("播放");
             setControlsVisible(true);
         }
+    }
+
+    /** 播放倍速：写进本机偏好，下一集沿用。 */
+    private void cycleSpeed() {
+        int next = 0;
+        for (int i = 0; i < SPEEDS.length; i++) {
+            if (Math.abs(SPEEDS[i] - speed) < 0.01f) {
+                next = (i + 1) % SPEEDS.length;
+                break;
+            }
+        }
+        speed = SPEEDS[next];
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putFloat("speed", speed).apply();
+        if (speedBtn != null) speedBtn.setText(formatSpeed(speed));
+        applySpeed(player);
+        if (player != null && !player.isPlaying()) {
+            // setPlaybackParams 在暂停状态下可能把播放拉起来，这里恢复成暂停。
+            player.pause();
+            playPause.setText("播放");
+        }
+    }
+
+    private void applySpeed(MediaPlayer media) {
+        if (media == null) return;
+        try {
+            media.setPlaybackParams(new android.media.PlaybackParams().setSpeed(speed));
+        } catch (Exception error) {
+            Log.w(TAG, "设置倍速失败", error);
+        }
+    }
+
+    private static String formatSpeed(float value) {
+        if (Math.abs(value - Math.round(value)) < 0.01f) return ((int) value) + "×";
+        return String.valueOf(value).replace(".0", "") + "×";
+    }
+
+    /** 当前集开始播后，后台把后面 5 集按同一档清晰度预缓存到本地。 */
+    private void startPrefetch() {
+        if (prefetcher == null) return;
+        List<String> ahead = new ArrayList<>();
+        for (int i = index + 1; i < episodes.size() && ahead.size() < 5; i++) {
+            ahead.add(episodes.get(i).vid);
+        }
+        prefetcher.start(ahead);
     }
 
     private void togglePlayPause() {
@@ -581,6 +648,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             setControlsVisible(true);
         } else {
             player.start();
+            applySpeed(player);
             playPause.setText("暂停");
             scheduleHide();
         }
