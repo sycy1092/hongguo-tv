@@ -16,6 +16,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
@@ -145,16 +146,17 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         column.setBackgroundColor(PhoneUi.BG);
         root.addView(column, new FrameLayout.LayoutParams(-1, -1));
 
-        // 画面：宽定高按 16:9，和竖屏手机的自然比例一致。
+        // 画面区域：比例跟视频走。短剧基本都是 1080x1920（9:16），
+        // 按 16:9 的固定盒子放会把人拉宽，所以先按竖屏占位，拿到轨道信息后再精确调整。
         videoBox = new FrameLayout(this);
         videoBox.setBackgroundColor(Color.BLACK);
-        int videoHeight = PhoneUi.screenWidth(this) * 9 / 16;
-        column.addView(videoBox, new LinearLayout.LayoutParams(-1, videoHeight));
+        column.addView(videoBox, new LinearLayout.LayoutParams(-1, 0));
 
         surfaceView = new SurfaceView(this);
         holder = surfaceView.getHolder();
         holder.addCallback(this);
-        videoBox.addView(surfaceView, new FrameLayout.LayoutParams(-1, -1));
+        videoBox.addView(surfaceView, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        setStageAspect(9, 16);
 
         // 中央状态：加载百分比 / 错误 / 暂停。
         statusView = PhoneUi.text(this, "", 14, 0xFFFFFFFF);
@@ -237,7 +239,11 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             }
         });
 
-        // 下方信息区。
+        // 下方信息区：放在可滚动容器里，竖屏画面占得多也够用。
+        ScrollView lower = new ScrollView(this);
+        lower.setBackgroundColor(PhoneUi.BG);
+        LinearLayout below = PhoneUi.column(this);
+
         LinearLayout info = PhoneUi.column(this);
         info.setBackgroundColor(PhoneUi.BG);
         info.setPadding(PhoneUi.dp(this, 14), PhoneUi.dp(this, 10),
@@ -247,7 +253,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         TextView hint = PhoneUi.text(this, "左右拖动画面可快进快退，轻点显示控制条", 11, PhoneUi.DIM);
         hint.setPadding(0, PhoneUi.dp(this, 4), 0, PhoneUi.dp(this, 8));
         info.addView(hint);
-        column.addView(info, new LinearLayout.LayoutParams(-1, -2));
+        below.addView(info, new LinearLayout.LayoutParams(-1, -2));
 
         // 选集条：横向滚动，当前集高亮。
         HorizontalScrollView scroller = new HorizontalScrollView(this);
@@ -256,7 +262,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         scroller.setPadding(PhoneUi.dp(this, 10), 0, PhoneUi.dp(this, 10), PhoneUi.dp(this, 10));
         episodeStrip = PhoneUi.row(this);
         scroller.addView(episodeStrip, new HorizontalScrollView.LayoutParams(-2, -2));
-        column.addView(scroller, new LinearLayout.LayoutParams(-1, -2));
+        below.addView(scroller, new LinearLayout.LayoutParams(-1, -2));
 
         // 换集按钮 + 缓存说明，填满竖屏剩下的空间。
         LinearLayout actions = PhoneUi.row(this);
@@ -270,11 +276,14 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(-2, -2);
         nextLp.leftMargin = PhoneUi.dp(this, 8);
         actions.addView(next, nextLp);
-        column.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+        below.addView(actions, new LinearLayout.LayoutParams(-1, -2));
 
         TextView footer = PhoneUi.text(this, "看完自动播下一集；进度会记在本机，下次从这里继续", 11, PhoneUi.DIM);
-        footer.setPadding(PhoneUi.dp(this, 14), PhoneUi.dp(this, 10), PhoneUi.dp(this, 14), 0);
-        column.addView(footer);
+        footer.setPadding(PhoneUi.dp(this, 14), PhoneUi.dp(this, 10), PhoneUi.dp(this, 14), PhoneUi.dp(this, 16));
+        below.addView(footer);
+
+        lower.addView(below, new ScrollView.LayoutParams(-1, -2));
+        column.addView(lower, new LinearLayout.LayoutParams(-1, 0, 1));
 
         setContentView(root);
         renderStrip();
@@ -306,6 +315,29 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         if (episodes.isEmpty()) return;
         int num = episodes.get(Math.min(index, episodes.size() - 1)).num;
         titleView.setText((seriesTitle == null ? "" : seriesTitle + "  ") + "第 " + num + " 集");
+    }
+
+    /**
+     * 按视频真实宽高摆画面，绝不拉伸。
+     *
+     * 短剧片源是 1080x1920（9:16），以前塞进 16:9 的固定盒子里所以人被拉宽了。
+     * 现在：宽度撑满、高度按真实比例，总高最多占屏幕 70%（剩下的留给选集），
+     * 超出就居中留黑边而不是裁切或变形。
+     */
+    private void setStageAspect(int videoWidth, int videoHeight) {
+        if (videoBox == null || surfaceView == null || videoWidth <= 0 || videoHeight <= 0) return;
+        int screenWidth = PhoneUi.screenWidth(this);
+        int screenHeight = getResources().getDisplayMetrics().heightPixels;
+        float aspect = (float) videoHeight / (float) videoWidth;
+        int boxHeight = Math.round(Math.min(screenWidth * aspect, screenHeight * 0.70f));
+        android.view.ViewGroup.LayoutParams boxParams = videoBox.getLayoutParams();
+        if (boxParams != null) {
+            boxParams.height = boxHeight;
+            videoBox.setLayoutParams(boxParams);
+        }
+        int surfaceWidth = Math.min(screenWidth, Math.round(boxHeight / aspect));
+        int surfaceHeight = Math.min(boxHeight, Math.round(surfaceWidth * aspect));
+        surfaceView.setLayoutParams(new FrameLayout.LayoutParams(surfaceWidth, surfaceHeight, Gravity.CENTER));
     }
 
     /** 准备并播放第 position 集。取流和解密都在后台线程。 */
@@ -346,6 +378,11 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 }
                 if (request != loadGeneration || cancellation.cancelled()) return;
                 final TrackPicker.Track selected = track;
+                // 拿到轨道立刻按真实宽高摆画面，别等下载完才纠比例。
+                final int trackWidth = selected.width, trackHeight = selected.height;
+                ui.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) setStageAspect(trackWidth, trackHeight);
+                });
                 preparer.prepare(episode.vid, selected, cancellation, new EpisodePreparer.Listener() {
                     @Override public void onProgress(String stage, int pct) {
                         post(request, () -> statusView.setText("第 " + episode.num + " 集 "
@@ -386,6 +423,10 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     return;
                 }
                 player = media;
+                // 解码器报的真实尺寸最可靠（有些模型字段为空），以它为准再校正一次。
+                if (media.getVideoWidth() > 0 && media.getVideoHeight() > 0) {
+                    setStageAspect(media.getVideoWidth(), media.getVideoHeight());
+                }
                 long resume = progress.resumeAt(seriesId, currentNum(), media.getDuration());
                 if (resume > 0) media.seekTo((int) resume);
                 media.start();
