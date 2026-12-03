@@ -1,7 +1,9 @@
 package cn.hongguo.phone.ui;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.os.Handler;
@@ -12,9 +14,10 @@ import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -36,11 +39,10 @@ import cn.hongguo.tv.media.PreparationCancellation;
 import cn.hongguo.tv.media.TrackPicker;
 
 /**
- * 手机播放页：上半个 16:9 画面 + 选集条，触摸操作。
+ * 手机播放页：画面满屏居中，控制条浮在底部，选集走弹窗。
  *
- * 取流和 TV 版完全共用同一套：Api 取模型 → TrackPicker 挑可解码轨道 →
+ * 取流和 TV 版共用同一套：Api 取模型 → TrackPicker 挑可解码轨道 →
  * EpisodePreparer 整集下载解密进 MediaCache → MediaPlayer 播放明文 mp4。
- * 这样"已缓存"的集在手机和 TV 上是同一份文件逻辑，缓存上限也一致。
  */
 public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
@@ -51,6 +53,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     private static final String TAG = "HgPhonePlay";
     private static final int CAP = 1080;
+    private static final long CONTROLS_IDLE_MS = 4000;
 
     private static final class Episode {
         String vid;
@@ -73,17 +76,16 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private boolean surfaceReady;
     private MediaPlayer player;
     private File pendingFile;
-    private long pendingStartMs;
 
     private PreparationCancellation preparation;
     private int loadGeneration;
 
     private FrameLayout videoBox;
-    private LinearLayout controls;
-    private TextView statusView, timeView, titleView, backView, playPause;
+    private LinearLayout topBar, bottomBar;
+    private TextView statusView, timeView, titleView, playPause;
     private SeekBar seekBar;
-    private LinearLayout episodeStrip;
     private boolean dragging;
+    private final Runnable hideControls = () -> setControlsVisible(false);
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -110,6 +112,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         super.onPause();
         saveProgress();
         if (player != null && player.isPlaying()) player.pause();
+        setControlsVisible(true);
     }
 
     @Override protected void onDestroy() {
@@ -119,6 +122,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         if (preparation != null) preparation.cancel();
         releasePlayer();
         preparer = null;
+        ui.removeCallbacksAndMessages(null);
     }
 
     private void parseEpisodes(String json) {
@@ -142,67 +146,92 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
 
-        LinearLayout column = PhoneUi.column(this);
-        column.setBackgroundColor(PhoneUi.BG);
-        root.addView(column, new FrameLayout.LayoutParams(-1, -1));
-
-        // 画面区域：比例跟视频走。短剧基本都是 1080x1920（9:16），
-        // 按 16:9 的固定盒子放会把人拉宽，所以先按竖屏占位，拿到轨道信息后再精确调整。
         videoBox = new FrameLayout(this);
         videoBox.setBackgroundColor(Color.BLACK);
-        column.addView(videoBox, new LinearLayout.LayoutParams(-1, 0));
+        root.addView(videoBox, new FrameLayout.LayoutParams(-1, -1));
 
         surfaceView = new SurfaceView(this);
         holder = surfaceView.getHolder();
         holder.addCallback(this);
         videoBox.addView(surfaceView, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
-        setStageAspect(9, 16);
 
-        // 中央状态：加载百分比 / 错误 / 暂停。
+        // 中央状态：加载百分比 / 错误 / 等待画面。
         statusView = PhoneUi.text(this, "", 14, 0xFFFFFFFF);
         statusView.setGravity(Gravity.CENTER);
         statusView.setOnClickListener(v -> togglePlayPause());
         videoBox.addView(statusView, new FrameLayout.LayoutParams(-1, -1));
 
-        backView = PhoneUi.button(this, "返回", false);
-        FrameLayout.LayoutParams backLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.LEFT);
-        backLp.setMargins(PhoneUi.dp(this, 12), PhoneUi.dp(this, 10), 0, 0);
-        backView.setOnClickListener(v -> finish());
-        videoBox.addView(backView, backLp);
+        // 顶部：返回 + 剧名/集数，跟着控制条一起显隐。
+        topBar = PhoneUi.row(this);
+        topBar.setBackgroundColor(0xB3000000);
+        topBar.setPadding(PhoneUi.dp(this, 12), PhoneUi.dp(this, 10),
+                PhoneUi.dp(this, 12), PhoneUi.dp(this, 10));
+        TextView back = PhoneUi.button(this, "返回", false);
+        back.setOnClickListener(v -> finish());
+        topBar.addView(back);
+        titleView = PhoneUi.title(this, "", 14);
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1);
+        titleLp.leftMargin = PhoneUi.dp(this, 10);
+        topBar.addView(titleView, titleLp);
+        videoBox.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
-        // 底部控制条：进度 + 时间 + 播放/暂停。
-        controls = PhoneUi.column(this);
-        controls.setBackgroundColor(0xB3000000);
-        controls.setPadding(PhoneUi.dp(this, 12), PhoneUi.dp(this, 6),
-                PhoneUi.dp(this, 12), PhoneUi.dp(this, 6));
-        LinearLayout controlRow = PhoneUi.row(this);
-        playPause = PhoneUi.button(this, "暂停", true);
-        playPause.setOnClickListener(v -> togglePlayPause());
-        controlRow.addView(playPause);
+        // 底部：进度 + 上一集/播放/下一集/选集。
+        bottomBar = PhoneUi.column(this);
+        bottomBar.setBackgroundColor(0xB3000000);
+        bottomBar.setPadding(PhoneUi.dp(this, 12), PhoneUi.dp(this, 6),
+                PhoneUi.dp(this, 12), PhoneUi.dp(this, 10));
+
+        LinearLayout progressRow = PhoneUi.row(this);
+        timeView = PhoneUi.text(this, "00:00 / 00:00", 12, 0xFFE6E6E6);
+        progressRow.addView(timeView);
         seekBar = new SeekBar(this);
         LinearLayout.LayoutParams seekLp = new LinearLayout.LayoutParams(0, -2, 1);
-        seekLp.leftMargin = PhoneUi.dp(this, 10);
-        controlRow.addView(seekBar, seekLp);
-        timeView = PhoneUi.text(this, "00:00 / 00:00", 12, 0xFFE6E6E6);
-        timeView.setPadding(PhoneUi.dp(this, 10), 0, 0, 0);
-        controlRow.addView(timeView);
-        controls.addView(controlRow);
-        FrameLayout.LayoutParams controlsLp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        videoBox.addView(controls, controlsLp);
-
+        seekLp.leftMargin = PhoneUi.dp(this, 8);
+        seekLp.rightMargin = PhoneUi.dp(this, 8);
+        progressRow.addView(seekBar, seekLp);
+        bottomBar.addView(progressRow);
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
-                if (!fromUser || player == null) return;
-                timeView.setText(format(value) + " / " + format(player.getDuration()));
+                if (!fromUser) return;
+                timeView.setText(format(value) + " / " + format(player == null ? 0 : player.getDuration()));
             }
-            @Override public void onStartTrackingTouch(SeekBar bar) { dragging = true; }
+            @Override public void onStartTrackingTouch(SeekBar bar) {
+                dragging = true;
+                ui.removeCallbacks(hideControls);
+            }
             @Override public void onStopTrackingTouch(SeekBar bar) {
                 dragging = false;
                 if (player != null) player.seekTo(bar.getProgress());
+                scheduleHide();
             }
         });
 
-        // 视频区手势：左右拖动定位，轻点显示/隐藏控制条。
+        LinearLayout buttonRow = PhoneUi.row(this);
+        buttonRow.setPadding(0, PhoneUi.dp(this, 4), 0, 0);
+        TextView previous = PhoneUi.button(this, "上一集", false);
+        previous.setOnClickListener(v -> play(index - 1));
+        buttonRow.addView(previous);
+        playPause = PhoneUi.button(this, "暂停", true);
+        playPause.setOnClickListener(v -> togglePlayPause());
+        LinearLayout.LayoutParams pauseLp = new LinearLayout.LayoutParams(-2, -2);
+        pauseLp.leftMargin = PhoneUi.dp(this, 8);
+        buttonRow.addView(playPause, pauseLp);
+        TextView next = PhoneUi.button(this, "下一集", false);
+        next.setOnClickListener(v -> play(index + 1));
+        LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(-2, -2);
+        nextLp.leftMargin = PhoneUi.dp(this, 8);
+        buttonRow.addView(next, nextLp);
+        buttonRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        TextView picker = PhoneUi.button(this, "选集", false);
+        picker.setOnClickListener(v -> showEpisodePicker());
+        buttonRow.addView(picker);
+        bottomBar.addView(buttonRow);
+
+        videoBox.addView(bottomBar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+
+        // 画面手势：左右拖动定位，轻点显隐控制条。
         videoBox.setOnTouchListener(new View.OnTouchListener() {
             float downX;
             long startX;
@@ -212,7 +241,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             @Override public boolean onTouch(View v, MotionEvent event) {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        downX = event.getX(); downAt = System.currentTimeMillis();
+                        downX = event.getX();
+                        downAt = System.currentTimeMillis();
                         startX = player == null ? 0 : player.getCurrentPosition();
                         seeking = false;
                         return true;
@@ -230,8 +260,9 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     case MotionEvent.ACTION_UP:
                         if (seeking && player != null) {
                             player.seekTo(seekBar.getProgress());
+                            scheduleHide();
                         } else if (System.currentTimeMillis() - downAt < 300) {
-                            controls.setVisibility(controls.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                            setControlsVisible(topBar.getVisibility() != View.VISIBLE);
                         }
                         return true;
                 }
@@ -239,76 +270,9 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             }
         });
 
-        // 下方信息区：放在可滚动容器里，竖屏画面占得多也够用。
-        ScrollView lower = new ScrollView(this);
-        lower.setBackgroundColor(PhoneUi.BG);
-        LinearLayout below = PhoneUi.column(this);
-
-        LinearLayout info = PhoneUi.column(this);
-        info.setBackgroundColor(PhoneUi.BG);
-        info.setPadding(PhoneUi.dp(this, 14), PhoneUi.dp(this, 10),
-                PhoneUi.dp(this, 14), PhoneUi.dp(this, 12));
-        titleView = PhoneUi.title(this, seriesTitle == null ? "" : seriesTitle, 16);
-        info.addView(titleView);
-        TextView hint = PhoneUi.text(this, "左右拖动画面可快进快退，轻点显示控制条", 11, PhoneUi.DIM);
-        hint.setPadding(0, PhoneUi.dp(this, 4), 0, PhoneUi.dp(this, 8));
-        info.addView(hint);
-        below.addView(info, new LinearLayout.LayoutParams(-1, -2));
-
-        // 选集条：横向滚动，当前集高亮。
-        HorizontalScrollView scroller = new HorizontalScrollView(this);
-        scroller.setHorizontalScrollBarEnabled(false);
-        scroller.setBackgroundColor(PhoneUi.BG);
-        scroller.setPadding(PhoneUi.dp(this, 10), 0, PhoneUi.dp(this, 10), PhoneUi.dp(this, 10));
-        episodeStrip = PhoneUi.row(this);
-        scroller.addView(episodeStrip, new HorizontalScrollView.LayoutParams(-2, -2));
-        below.addView(scroller, new LinearLayout.LayoutParams(-1, -2));
-
-        // 换集按钮 + 缓存说明，填满竖屏剩下的空间。
-        LinearLayout actions = PhoneUi.row(this);
-        actions.setPadding(PhoneUi.dp(this, 14), PhoneUi.dp(this, 10),
-                PhoneUi.dp(this, 14), 0);
-        TextView previous = PhoneUi.button(this, "上一集", false);
-        previous.setOnClickListener(v -> play(index - 1));
-        actions.addView(previous);
-        TextView next = PhoneUi.button(this, "下一集", false);
-        next.setOnClickListener(v -> play(index + 1));
-        LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(-2, -2);
-        nextLp.leftMargin = PhoneUi.dp(this, 8);
-        actions.addView(next, nextLp);
-        below.addView(actions, new LinearLayout.LayoutParams(-1, -2));
-
-        TextView footer = PhoneUi.text(this, "看完自动播下一集；进度会记在本机，下次从这里继续", 11, PhoneUi.DIM);
-        footer.setPadding(PhoneUi.dp(this, 14), PhoneUi.dp(this, 10), PhoneUi.dp(this, 14), PhoneUi.dp(this, 16));
-        below.addView(footer);
-
-        lower.addView(below, new ScrollView.LayoutParams(-1, -2));
-        column.addView(lower, new LinearLayout.LayoutParams(-1, 0, 1));
-
         setContentView(root);
-        renderStrip();
         updateTitle();
-    }
-
-    private void renderStrip() {
-        if (episodeStrip == null) return;
-        episodeStrip.removeAllViews();
-        for (int i = 0; i < episodes.size(); i++) {
-            final int position = i;
-            boolean current = i == index;
-            TextView cell = PhoneUi.text(this, String.valueOf(episodes.get(i).num), 13,
-                    current ? 0xFF17181C : PhoneUi.TEXT);
-            cell.setGravity(Gravity.CENTER);
-            cell.setPadding(PhoneUi.dp(this, 12), PhoneUi.dp(this, 7),
-                    PhoneUi.dp(this, 12), PhoneUi.dp(this, 7));
-            cell.setBackground(current
-                    ? PhoneUi.rounded(PhoneUi.ACCENT, 8, this)
-                    : PhoneUi.rounded(PhoneUi.CARD, 8, 0x22FFFFFF, this));
-            cell.setOnClickListener(v -> play(position));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-            lp.rightMargin = PhoneUi.dp(this, 6);
-            episodeStrip.addView(cell, lp);
-        }
+        setControlsVisible(true);
     }
 
     private void updateTitle() {
@@ -317,27 +281,100 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         titleView.setText((seriesTitle == null ? "" : seriesTitle + "  ") + "第 " + num + " 集");
     }
 
+    private void setControlsVisible(boolean visible) {
+        if (topBar == null || bottomBar == null) return;
+        topBar.setVisibility(visible ? View.VISIBLE : View.GONE);
+        bottomBar.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (visible) scheduleHide();
+        else ui.removeCallbacks(hideControls);
+    }
+
+    private void scheduleHide() {
+        ui.removeCallbacks(hideControls);
+        if (player != null && player.isPlaying()) ui.postDelayed(hideControls, CONTROLS_IDLE_MS);
+    }
+
+    /** 选集弹窗：底部升起的网格，点哪一集直接切。 */
+    private void showEpisodePicker() {
+        if (episodes.isEmpty()) return;
+        ui.removeCallbacks(hideControls);
+
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel = PhoneUi.column(this);
+        panel.setBackground(PhoneUi.rounded(0xFF191C22, 16, 0xFF2A2E36, this));
+        panel.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 14),
+                PhoneUi.dp(this, 16), PhoneUi.dp(this, 8));
+
+        TextView heading = PhoneUi.title(this, "选集 · 共 " + episodes.size() + " 集", 16);
+        panel.addView(heading);
+        TextView hint = PhoneUi.text(this, "当前第 " + episodes.get(Math.min(index, episodes.size() - 1)).num + " 集", 11, PhoneUi.DIM);
+        hint.setPadding(0, PhoneUi.dp(this, 4), 0, 0);
+        panel.addView(hint);
+
+        ScrollView scroller = new ScrollView(this);
+        LinearLayout grid = PhoneUi.column(this);
+        grid.setPadding(0, PhoneUi.dp(this, 12), 0, PhoneUi.dp(this, 8));
+        int columns = 6;
+        int gap = PhoneUi.dp(this, 8);
+        int cell = (PhoneUi.screenWidth(this) - PhoneUi.dp(this, 32) - gap * (columns - 1)) / columns;
+        LinearLayout row = null;
+        for (int i = 0; i < episodes.size(); i++) {
+            if (i % columns == 0) {
+                row = PhoneUi.row(this);
+                row.setPadding(0, 0, 0, gap);
+                grid.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            }
+            final int position = i;
+            boolean current = i == index;
+            TextView cellView = PhoneUi.text(this, String.valueOf(episodes.get(i).num), 14,
+                    current ? 0xFF17181C : PhoneUi.TEXT);
+            cellView.setGravity(Gravity.CENTER);
+            cellView.setPadding(0, PhoneUi.dp(this, 10), 0, PhoneUi.dp(this, 10));
+            cellView.setBackground(current
+                    ? PhoneUi.rounded(PhoneUi.ACCENT, 8, this)
+                    : PhoneUi.rounded(PhoneUi.CARD, 8, 0x22FFFFFF, this));
+            cellView.setOnClickListener(v -> {
+                dialog.dismiss();
+                play(position);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(cell, -2);
+            if (i % columns != 0) lp.leftMargin = gap;
+            row.addView(cellView, lp);
+        }
+        scroller.addView(grid, new ScrollView.LayoutParams(-1, -2));
+        panel.addView(scroller, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        dialog.setContentView(panel);
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.dimAmount = 0.55f;
+            params.gravity = Gravity.BOTTOM;
+            params.width = WindowManager.LayoutParams.MATCH_PARENT;
+            params.height = Math.round(getResources().getDisplayMetrics().heightPixels * 0.62f);
+            window.setAttributes(params);
+        }
+        dialog.setOnDismissListener(d -> scheduleHide());
+    }
+
     /**
-     * 按视频真实宽高摆画面，绝不拉伸。
+     * 画面满屏居中：按视频真实比例在整屏里等比缩放。
      *
-     * 短剧片源是 1080x1920（9:16），以前塞进 16:9 的固定盒子里所以人被拉宽了。
-     * 现在：宽度撑满、高度按真实比例，总高最多占屏幕 70%（剩下的留给选集），
-     * 超出就居中留黑边而不是裁切或变形。
+     * 短剧是 1080×1920（9:16），竖屏手机上就是「撑满宽度、上下留黑边」；
+     * 横屏片源则相反。任何情况都不拉伸、不裁切。
      */
     private void setStageAspect(int videoWidth, int videoHeight) {
         if (videoBox == null || surfaceView == null || videoWidth <= 0 || videoHeight <= 0) return;
-        int screenWidth = PhoneUi.screenWidth(this);
+        int screenWidth = getResources().getDisplayMetrics().widthPixels;
         int screenHeight = getResources().getDisplayMetrics().heightPixels;
-        float aspect = (float) videoHeight / (float) videoWidth;
-        int boxHeight = Math.round(Math.min(screenWidth * aspect, screenHeight * 0.70f));
-        android.view.ViewGroup.LayoutParams boxParams = videoBox.getLayoutParams();
-        if (boxParams != null) {
-            boxParams.height = boxHeight;
-            videoBox.setLayoutParams(boxParams);
-        }
-        int surfaceWidth = Math.min(screenWidth, Math.round(boxHeight / aspect));
-        int surfaceHeight = Math.min(boxHeight, Math.round(surfaceWidth * aspect));
-        surfaceView.setLayoutParams(new FrameLayout.LayoutParams(surfaceWidth, surfaceHeight, Gravity.CENTER));
+        float scale = Math.min((float) screenWidth / videoWidth, (float) screenHeight / videoHeight);
+        int width = Math.round(videoWidth * scale);
+        int height = Math.round(videoHeight * scale);
+        surfaceView.setLayoutParams(new FrameLayout.LayoutParams(width, height, Gravity.CENTER));
     }
 
     /** 准备并播放第 position 集。取流和解密都在后台线程。 */
@@ -345,7 +382,6 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         if (position < 0 || position >= episodes.size()) return;
         index = position;
         updateTitle();
-        renderStrip();
         saveProgress();
         releasePlayer();
 
@@ -356,6 +392,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         preparation = cancellation;
         statusView.setText("第 " + episode.num + " 集 准备中…");
         statusView.setVisibility(View.VISIBLE);
+        setControlsVisible(true);
 
         new Thread(() -> {
             try {
@@ -378,7 +415,6 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 }
                 if (request != loadGeneration || cancellation.cancelled()) return;
                 final TrackPicker.Track selected = track;
-                // 拿到轨道立刻按真实宽高摆画面，别等下载完才纠比例。
                 final int trackWidth = selected.width, trackHeight = selected.height;
                 ui.post(() -> {
                     if (!isFinishing() && !isDestroyed()) setStageAspect(trackWidth, trackHeight);
@@ -389,7 +425,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                                 + stage + (pct > 0 && pct < 100 ? " " + pct + "%" : "")));
                     }
                     @Override public void onDone(File plain) {
-                        post(request, () -> startPlayer(plain, episode.num));
+                        post(request, () -> startPlayer(plain));
                     }
                     @Override public void onError(String message) {
                         fail(request, message);
@@ -403,7 +439,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         }, "phone-prepare").start();
     }
 
-    private void startPlayer(File plain, int num) {
+    private void startPlayer(File plain) {
         releasePlayer();
         pendingFile = plain;
         if (surfaceReady) attachPlayer();
@@ -423,7 +459,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     return;
                 }
                 player = media;
-                // 解码器报的真实尺寸最可靠（有些模型字段为空），以它为准再校正一次。
+                // 解码器报的真实尺寸最可靠（模型字段可能缺失），以它为准再校正一次。
                 if (media.getVideoWidth() > 0 && media.getVideoHeight() > 0) {
                     setStageAspect(media.getVideoWidth(), media.getVideoHeight());
                 }
@@ -433,6 +469,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 statusView.setVisibility(View.GONE);
                 playPause.setText("暂停");
                 seekBar.setMax(media.getDuration());
+                scheduleHide();
                 tick();
             });
             mp.setOnCompletionListener(media -> onEpisodeEnd());
@@ -460,6 +497,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             statusView.setVisibility(View.VISIBLE);
             statusView.setText("已是最后一集");
             playPause.setText("播放");
+            setControlsVisible(true);
         }
     }
 
@@ -472,9 +510,11 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             player.pause();
             playPause.setText("播放");
             saveProgress();
+            setControlsVisible(true);
         } else {
             player.start();
             playPause.setText("暂停");
+            scheduleHide();
         }
     }
 
@@ -528,6 +568,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         post(request, () -> {
             statusView.setVisibility(View.VISIBLE);
             statusView.setText(message);
+            setControlsVisible(true);
         });
     }
 
