@@ -1,14 +1,16 @@
 package cn.hongguo.phone.ui;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
-import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -16,37 +18,29 @@ import org.json.JSONObject;
 
 import cn.hongguo.tv.account.Account;
 import cn.hongguo.tv.account.AccountApi;
+import cn.hongguo.tv.account.QrLoginManager;
 
 /**
- * 手机登录：验证码登录（系统键盘），登录态与 TV 版同一份（Account 存在本机）
- * 和同一个 passport 会话，所以两边登的是同一个红果账号。
+ * 手机登录：红果 App 扫码（和电视端同一套二维码登录），外加从电脑版导入登录态。
+ *
+ * 短信验证码登录已按需求去掉：这条路上游对我们这个客户端一律回
+ * 「为保证账号安全，暂不支持此操作」，补了 biz_params 重放也过不去。
  */
 public class LoginActivity extends Activity {
 
-    private static final String TAG = "HgPhoneLogin";
     /** 调试/验收：adb 直接带登录码进来（仅 debug 构建使用）。 */
     static final String EXTRA_IMPORT_CODE = "importCode";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private AccountApi accountApi;
-    private EditText mobileInput, codeInput, importInput;
-    private TextView status, sendBtn, loginBtn, importBtn;
-    private String ticket = "";
-    private long sendAt;
-    private boolean busy;
 
-    private final Runnable countdown = new Runnable() {
-        @Override public void run() {
-            long left = 60 - (System.currentTimeMillis() - sendAt) / 1000;
-            if (left <= 0) {
-                sendBtn.setEnabled(true);
-                sendBtn.setText("发送验证码");
-                return;
-            }
-            sendBtn.setText("重新发送 " + left + "s");
-            ui.postDelayed(this, 500);
-        }
-    };
+    private QrLoginManager qr;
+    private ImageView qrImage;
+    private TextView qrStatus, status, refreshBtn;
+    private EditText importInput;
+    private TextView importBtn;
+    private boolean busy;
+    private boolean foreground;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -61,9 +55,22 @@ public class LoginActivity extends Activity {
         }
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        foreground = true;
+        if (!Account.load(this).loggedIn()) startQr();
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        foreground = false;
+        stopQr();
+    }
+
     @Override protected void onDestroy() {
         super.onDestroy();
         ui.removeCallbacksAndMessages(null);
+        stopQr();
     }
 
     private void buildUi() {
@@ -79,7 +86,7 @@ public class LoginActivity extends Activity {
 
         TextView brand = PhoneUi.title(this, "红果短剧", 24);
         brand.setTextColor(PhoneUi.ACCENT);
-        brand.setPadding(0, PhoneUi.dp(this, 24), 0, PhoneUi.dp(this, 6));
+        brand.setPadding(0, PhoneUi.dp(this, 16), 0, PhoneUi.dp(this, 6));
         root.addView(brand);
 
         Account account = Account.load(this);
@@ -97,42 +104,38 @@ public class LoginActivity extends Activity {
             return;
         }
 
-        TextView hint = PhoneUi.text(this, "登录后同步收藏与观看进度，和电视端同一个账号", 12, PhoneUi.DIM);
-        hint.setPadding(0, 0, 0, PhoneUi.dp(this, 18));
+        TextView hint = PhoneUi.text(this, "用红果短剧 App 扫码登录，和电视端同一个账号", 12, PhoneUi.DIM);
+        hint.setPadding(0, 0, 0, PhoneUi.dp(this, 14));
         root.addView(hint);
 
-        TextView mobileLabel = PhoneUi.text(this, "手机号", 12, PhoneUi.DIM);
-        root.addView(mobileLabel);
-        mobileInput = field("11 位手机号", InputType.TYPE_CLASS_PHONE);
-        root.addView(mobileInput, inputLp());
+        qrImage = new ImageView(this);
+        qrImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        qrImage.setBackground(PhoneUi.rounded(0xFFFFFFFF, 12, this));
+        int qrSide = Math.min(PhoneUi.screenWidth(this) - PhoneUi.dp(this, 96), PhoneUi.dp(this, 260));
+        LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(qrSide, qrSide);
+        qrLp.gravity = Gravity.CENTER_HORIZONTAL;
+        root.addView(qrImage, qrLp);
 
-        LinearLayout codeRow = PhoneUi.row(this);
-        codeRow.setPadding(0, PhoneUi.dp(this, 14), 0, 0);
-        TextView codeLabel = PhoneUi.text(this, "验证码", 12, PhoneUi.DIM);
-        codeRow.addView(codeLabel, new LinearLayout.LayoutParams(0, -2, 1));
-        sendBtn = PhoneUi.button(this, "发送验证码", false);
-        sendBtn.setOnClickListener(v -> sendCode());
-        codeRow.addView(sendBtn);
-        root.addView(codeRow);
+        qrStatus = PhoneUi.text(this, "正在生成二维码…", 12, PhoneUi.DIM);
+        qrStatus.setGravity(Gravity.CENTER);
+        qrStatus.setPadding(0, PhoneUi.dp(this, 12), 0, 0);
+        root.addView(qrStatus);
 
-        codeInput = field("短信里的验证码", InputType.TYPE_CLASS_NUMBER);
-        root.addView(codeInput, inputLp());
-
-        loginBtn = PhoneUi.button(this, "登录", true);
-        loginBtn.setOnClickListener(v -> submit());
-        LinearLayout.LayoutParams loginLp = new LinearLayout.LayoutParams(-1, -2);
-        loginLp.topMargin = PhoneUi.dp(this, 18);
-        root.addView(loginBtn, loginLp);
+        refreshBtn = PhoneUi.button(this, "刷新二维码", false);
+        refreshBtn.setOnClickListener(v -> startQr());
+        LinearLayout.LayoutParams refreshLp = new LinearLayout.LayoutParams(-2, -2);
+        refreshLp.gravity = Gravity.CENTER_HORIZONTAL;
+        refreshLp.topMargin = PhoneUi.dp(this, 10);
+        root.addView(refreshBtn, refreshLp);
 
         status = PhoneUi.text(this, "", 12, PhoneUi.DIM);
-        status.setPadding(0, PhoneUi.dp(this, 12), 0, 0);
+        status.setPadding(0, PhoneUi.dp(this, 10), 0, 0);
         root.addView(status);
 
-        // 第二种登录：从电脑版导入。上游对调试包的短信登录会拦（“为了安全不支持”），
-        // 但电脑版能登录，所以直接把它的会话搬过来。
+        // 备用登录：从电脑版导入会话（扫码不方便时用）。
         TextView or = PhoneUi.text(this, "—— 或者 ——", 11, PhoneUi.DIM);
         or.setGravity(Gravity.CENTER);
-        or.setPadding(0, PhoneUi.dp(this, 22), 0, PhoneUi.dp(this, 10));
+        or.setPadding(0, PhoneUi.dp(this, 20), 0, PhoneUi.dp(this, 10));
         root.addView(or);
         TextView importHint = PhoneUi.text(this,
                 "从电脑导入登录：电脑版已登录时，在电脑上运行 tools\\export-login.ps1 -Clipboard，"
@@ -172,10 +175,45 @@ public class LoginActivity extends Activity {
         return lp;
     }
 
-    private String mobile() {
-        String value = mobileInput.getText().toString().replaceAll("[^0-9]", "");
-        return value.length() == 11 ? value : "";
+    // ------------------------------------------------------------------ 扫码登录
+
+    private void startQr() {
+        stopQr();
+        if (qrStatus != null) qrStatus.setText("正在生成二维码…");
+        if (qrImage != null) qrImage.setImageDrawable(null);
+        qr = new QrLoginManager(accountApi, state -> ui.post(() -> {
+            if (!foreground || isFinishing() || isDestroyed()) return;
+            renderQr(state);
+        }));
+        qr.start();
     }
+
+    private void renderQr(QrLoginManager.State state) {
+        if (qrStatus != null) qrStatus.setText(state.message);
+        if ("confirmed".equals(state.status)) {
+            stopQr();
+            if (status != null) status.setText("扫码登录成功");
+            cn.hongguo.tv.cache.LibraryRepository.get(this).sync(true);
+            finish();
+            return;
+        }
+        if (state.terminal()) {
+            if (qrImage != null && "expired".equals(state.status)) qrImage.setImageDrawable(null);
+            return;
+        }
+        if (state.imageBytes != null && state.imageBytes.length > 0) {
+            Bitmap bitmap = BitmapFactory.decodeByteArray(state.imageBytes, 0, state.imageBytes.length);
+            if (bitmap != null && qrImage != null) qrImage.setImageBitmap(bitmap);
+        }
+    }
+
+    private void stopQr() {
+        QrLoginManager previous = qr;
+        qr = null;
+        if (previous != null) previous.close();
+    }
+
+    // ------------------------------------------------------------------ 电脑导入
 
     /**
      * 从电脑版导入登录态：解析电脑导出的码 → 先写本机 → 用 userInfo 核对 →
@@ -205,6 +243,7 @@ public class LoginActivity extends Activity {
         final String name = session.name;
 
         busy = true;
+        stopQr();
         importBtn.setEnabled(false);
         status.setText("正在核对登录态…");
         final Account before = Account.load(this);
@@ -237,114 +276,16 @@ public class LoginActivity extends Activity {
         }, "phone-import").start();
     }
 
-    private void sendCode() {
-        if (busy) return;
-        final String number = mobile();
-        if (number.isEmpty()) {
-            status.setText("请先填 11 位手机号");
-            return;
-        }
-        busy = true;
-        sendBtn.setEnabled(false);
-        status.setText("正在发送…");
-        new Thread(() -> {
-            try {
-                JSONObject body = accountApi.sendCode(number);
-                String failure = failure(body);
-                ui.post(() -> {
-                    busy = false;
-                    if (failure != null) {
-                        status.setText(failure);
-                        sendBtn.setEnabled(true);
-                        return;
-                    }
-                    JSONObject data = body.optJSONObject("data");
-                    ticket = data == null ? "" : data.optString("mobile_ticket", "");
-                    sendAt = System.currentTimeMillis();
-                    sendBtn.setEnabled(false);
-                    ui.post(countdown);
-                    status.setText("验证码已发送，请查看短信");
-                });
-            } catch (Exception error) {
-                Log.w(TAG, "发送验证码失败", error);
-                ui.post(() -> {
-                    busy = false;
-                    sendBtn.setEnabled(true);
-                    status.setText(error.getMessage() == null ? "发送失败，请重试" : error.getMessage());
-                });
-            }
-        }, "phone-send-code").start();
-    }
-
-    private void submit() {
-        if (busy) return;
-        final String number = mobile();
-        final String code = codeInput.getText().toString().replaceAll("[^0-9]", "");
-        if (number.isEmpty()) {
-            status.setText("请先填 11 位手机号");
-            return;
-        }
-        if (code.isEmpty()) {
-            status.setText("请填短信里的验证码");
-            return;
-        }
-        busy = true;
-        loginBtn.setEnabled(false);
-        status.setText("正在登录…");
-        final String origin = Account.load(this).sessionIdentity();
-        new Thread(() -> {
-            try {
-                AccountApi.SmsReply reply = accountApi.smsLogin(number, code, ticket);
-                boolean ok = reply.commit(origin);
-                String failure = ok ? null : failure(reply.body);
-                ui.post(() -> {
-                    busy = false;
-                    loginBtn.setEnabled(true);
-                    if (ok) {
-                        status.setText("登录成功");
-                        // 登录后立刻同步收藏和观看历史（预约接口还没接）。
-                        cn.hongguo.tv.cache.LibraryRepository.get(this).sync(true);
-                        finish();
-                    } else {
-                        status.setText(failure == null ? "登录失败，请重试" : failure);
-                    }
-                });
-            } catch (Exception error) {
-                Log.w(TAG, "登录失败", error);
-                ui.post(() -> {
-                    busy = false;
-                    loginBtn.setEnabled(true);
-                    status.setText(error.getMessage() == null ? "登录失败，请重试" : error.getMessage());
-                });
-            }
-        }, "phone-login").start();
-    }
-
-    /** 上游错误都在 data.error_code/description 里；没有错误时返回 null。 */
     private static String failure(JSONObject body) {
         if (body == null) return "服务没有响应，请重试";
         if (body.optInt("code", 0) != 0) {
-            return explain(body.optString("message", body.optString("description", "请求失败，请重试")));
+            return body.optString("message", body.optString("description", "请求失败，请重试"));
         }
         JSONObject data = body.optJSONObject("data");
         if (data == null) return null;
         int errorCode = data.optInt("error_code", 0);
         if (errorCode == 0) return null;
         String message = data.optString("description", data.optString("message", ""));
-        return message.isEmpty() ? "请求未通过（错误码 " + errorCode + "），请重试" : explain(message);
-    }
-
-    /**
-     * 服务端把验证码登录关掉时（「为了保证账号安全，暂不支持此操作」）给出可操作的出路，
-     * 而不是把这句话原样丢给用户。
-     */
-    private static String explain(String message) {
-        if (message == null) return null;
-        if (message.contains("账号安全") || message.contains("暂不支持此操作")
-                || message.contains("禁止此方式")) {
-            return "这个账号的验证码登录被服务端关掉了（为了保证账号安全）。"
-                    + "改用下面的「从电脑导入登录」：在电脑版导出登录码后粘贴进来即可。";
-        }
-        return message;
+        return message.isEmpty() ? "请求未通过（错误码 " + errorCode + "），请重试" : message;
     }
 }
