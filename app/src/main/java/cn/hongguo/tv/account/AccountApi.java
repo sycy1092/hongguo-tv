@@ -109,6 +109,18 @@ public final class AccountApi {
         PassportReply response = passportPost("/passport/mobile/sms_login/", form, "");
         JSONObject j = response.body;
         logPassport("sms_login", j);
+        if (!ok(j)) {
+            // 2046 类风控拦截：data 里带 biz_params，把 biz_params 合并进同一条
+            // sms_login 请求再发一次就放行（桌面端反编译确认的机制，verify_ticket 没用）。
+            PassportReply replay = replayWithBizParams(mobile, code, j, response.cookies);
+            if (replay != null) {
+                logPassport("sms_login_replay", replay.body);
+                if (ok(replay.body)) {
+                    response = replay;
+                    j = replay.body;
+                }
+            }
+        }
         if (!ok(j)) return new SmsReply(j, null);
         String cookie = response.cookies;
         String token = extractToken(j);
@@ -130,6 +142,32 @@ public final class AccountApi {
         }
         if (cookie.isEmpty() && token.isEmpty()) throw new IOException("登录服务没有返回可用会话");
         return new SmsReply(j, Account.candidate(cookie, token, uid, name, mobile));
+    }
+
+    /**
+     * 风控拦截后的补登录：把响应里的 biz_params 合并进同一条 sms_login 请求重发。
+     *
+     * sms_code_key 需要再 XOR 一次（和 mobile/code 同一套编码），其余字段原样带上；
+     * 带上次响应给的 cookie，服务端才认这条重放。拿不到 biz_params 就返回 null。
+     */
+    private PassportReply replayWithBizParams(String mobile, String code, JSONObject failed, String cookies) {
+        JSONObject data = failed == null ? null : failed.optJSONObject("data");
+        JSONObject biz = data == null ? null : data.optJSONObject("biz_params");
+        if (biz == null || biz.length() == 0) return null;
+        Map<String, String> form = passportForm();
+        form.put("mobile", xorHex(normalizeMobile(mobile)));
+        form.put("code", xorHex(code));
+        java.util.Iterator<String> keys = biz.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            String value = biz.optString(key, "");
+            form.put(key, "sms_code_key".equals(key) ? xorHex(value) : value);
+        }
+        try {
+            return passportPost("/passport/mobile/sms_login/", form, cookies == null ? "" : cookies);
+        } catch (Exception error) {
+            return null;
+        }
     }
 
     public final class SmsReply {
