@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -27,14 +28,15 @@ import cn.hongguo.tv.cache.WatchRecord;
 import cn.hongguo.tv.ui.ImageLoader;
 
 /**
- * 我的：账号 + 三个页签（观看历史 / 收藏 / 预约），列表统一用卡片。
+ * 我的：账号 + 三个页签（观看历史 / 收藏 / 预约），内容一律两列海报卡片。
  *
- * 预约只读：上游的写入开关本来就没打开（桌面版同样只读），所以这里只展示
- * 待上线和已上线两个分区，不提供预约/取消按钮。
+ * 预约页签里面再分「未上线 / 已上线」两个小页签；预约只读——上游写入开关本来
+ * 就没打开（桌面版同样只读），所以这里只展示，不给预约/取消按钮。
  */
 public class MineActivity extends Activity {
 
     private static final String[] TABS = {"观看历史", "收藏", "预约"};
+    private static final int COLUMNS = 2;
 
     private Account account;
     private LibraryRepository library;
@@ -45,6 +47,8 @@ public class MineActivity extends Activity {
     private TextView status;
 
     private int tab;
+    /** 预约页签内的分区：false = 未上线，true = 已上线。 */
+    private boolean reservesOnline;
     private boolean reservationsLoading;
     private String reservationsError = "";
     private List<Reservations.Item> reservations = new ArrayList<>();
@@ -52,6 +56,14 @@ public class MineActivity extends Activity {
     private final Runnable refresh = () -> {
         if (!isFinishing() && !isDestroyed()) render();
     };
+
+    /** 一格卡片要用到的内容。 */
+    private static final class Tile {
+        String id = "", title = "", cover = "", intro = "", meta = "";
+        int count;
+        /** -1 表示这张卡不显示进度条。 */
+        int progress = -1;
+    }
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -133,7 +145,6 @@ public class MineActivity extends Activity {
     }
 
     private void renderAccountRow(boolean loggedIn) {
-        // 账号行单独一块，和页签分开，避免互相影响布局。
         accountBox.removeAllViews();
         if (loggedIn) {
             LinearLayout row = PhoneUi.row(this);
@@ -180,7 +191,7 @@ public class MineActivity extends Activity {
     private void renderTabContent(boolean loggedIn) {
         content.removeAllViews();
         if (!loggedIn) {
-            content.addView(emptyText("登录后才能同步" + TABS[tab] + "（点上面的「验证码登录 / 注册」或从电脑导入）"));
+            content.addView(emptyText("登录后才能同步" + TABS[tab] + "（点上面的「验证码登录 / 注册」）"));
             TextView login = PhoneUi.button(this, "去登录", true);
             login.setOnClickListener(v -> startActivity(new Intent(this, LoginActivity.class)));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -194,21 +205,28 @@ public class MineActivity extends Activity {
         else renderReservations();
     }
 
+    // ------------------------------------------------------------------ 三个页签
+
     private void renderHistory(String owner) {
         List<WatchRecord> history = HistoryStore.get(this).page(owner, "", 0, 100);
         if (history.isEmpty()) {
             content.addView(emptyText("还没有观看记录"));
             return;
         }
+        List<Tile> tiles = new ArrayList<>();
         for (WatchRecord record : history) {
-            Api.Series series = new Api.Series();
-            series.seriesId = record.seriesId;
-            series.title = record.title;
-            series.cover = record.cover;
-            series.episodeCount = record.total;
-            content.addView(card(series, "看到第 " + record.episode + " 集",
-                    record.duration > 0 ? percent(record.position, record.duration) : "", "继续", true));
+            Tile tile = new Tile();
+            tile.id = record.seriesId;
+            tile.title = record.title;
+            tile.cover = record.cover;
+            tile.count = record.total;
+            tile.meta = "看到第 " + record.episode + " 集";
+            tile.progress = record.duration > 0
+                    ? (int) Math.max(0, Math.min(100, record.position * 100 / record.duration))
+                    : -1;
+            tiles.add(tile);
         }
+        renderGrid(tiles);
     }
 
     private void renderFavorites(String owner) {
@@ -217,11 +235,18 @@ public class MineActivity extends Activity {
             content.addView(emptyText("还没有收藏：详情页右上角可以收藏"));
             return;
         }
+        List<Tile> tiles = new ArrayList<>();
         for (Api.Series series : favorites) {
-            content.addView(card(series,
-                    series.episodeCount > 0 ? "共 " + series.episodeCount + " 集" : "",
-                    "", "查看", false));
+            Tile tile = new Tile();
+            tile.id = series.seriesId;
+            tile.title = series.title;
+            tile.cover = series.cover;
+            tile.intro = series.intro;
+            tile.count = series.episodeCount;
+            tile.meta = series.episodeCount > 0 ? "共 " + series.episodeCount + " 集" : "";
+            tiles.add(tile);
         }
+        renderGrid(tiles);
     }
 
     private void renderReservations() {
@@ -243,21 +268,144 @@ public class MineActivity extends Activity {
             if (item.online) online.add(item);
             else offline.add(item);
         }
+
+        // 预约内部再分「未上线 / 已上线」两个小页签。
+        LinearLayout sub = PhoneUi.row(this);
+        sub.setPadding(0, 0, 0, PhoneUi.dp(this, 10));
+        TextView offlineTab = PhoneUi.button(this, "未上线 " + offline.size(), !reservesOnline);
+        offlineTab.setOnClickListener(v -> {
+            if (reservesOnline) {
+                reservesOnline = false;
+                render();
+            }
+        });
+        sub.addView(offlineTab);
+        TextView onlineTab = PhoneUi.button(this, "已上线 " + online.size(), reservesOnline);
+        onlineTab.setOnClickListener(v -> {
+            if (!reservesOnline) {
+                reservesOnline = true;
+                render();
+            }
+        });
+        LinearLayout.LayoutParams onlineLp = new LinearLayout.LayoutParams(-2, -2);
+        onlineLp.leftMargin = PhoneUi.dp(this, 8);
+        sub.addView(onlineTab, onlineLp);
+        content.addView(sub, new LinearLayout.LayoutParams(-1, -2));
+
+        List<Reservations.Item> source = reservesOnline ? online : offline;
+        if (!source.isEmpty()) {
+            List<Tile> tiles = new ArrayList<>();
+            for (Reservations.Item item : source) {
+                Tile tile = new Tile();
+                tile.id = item.id;
+                tile.title = item.title;
+                tile.cover = item.cover;
+                tile.count = item.episodeCount;
+                tile.meta = item.online
+                        ? (item.episodeCount > 0 ? "已上线 · 共 " + item.episodeCount + " 集" : "已上线")
+                        : reservationMeta(item);
+                tiles.add(tile);
+            }
+            renderGrid(tiles);
+        }
         if (reservations.isEmpty()) {
-            content.addView(emptyText("还没有预约：预约只能在电脑版操作（手机端上游写入开关没打开）"));
-            return;
-        }
-        content.addView(section("待上线 · " + offline.size()));
-        if (offline.isEmpty()) content.addView(emptyText("没有待上线的预约"));
-        for (Reservations.Item item : offline) {
-            content.addView(reservationCard(item));
-        }
-        content.addView(section("已上线 · " + online.size()));
-        if (online.isEmpty()) content.addView(emptyText("没有已上线的预约"));
-        for (Reservations.Item item : online) {
-            content.addView(reservationCard(item));
+            content.addView(emptyText("这个账号还没有预约"));
+        } else if (source.isEmpty()) {
+            content.addView(emptyText(reservesOnline ? "还没有已上线的预约" : "没有待上线的预约"));
         }
         content.addView(emptyText("预约和取消目前只能在电脑版操作；这里只同步展示结果"));
+    }
+
+    private String reservationMeta(Reservations.Item item) {
+        if (!item.note.isEmpty()) return item.note;
+        if (item.publishAt > 0) {
+            return "预计 " + new SimpleDateFormat("M月d日", Locale.CHINA).format(new Date(item.publishAt)) + " 上线";
+        }
+        return "待上线";
+    }
+
+    // ------------------------------------------------------------------ 卡片网格
+
+    /** 两列海报卡片：图 + 剧名 + 一行说明 +（可选）进度条。 */
+    private void renderGrid(List<Tile> tiles) {
+        int gap = PhoneUi.dp(this, 12);
+        int available = PhoneUi.screenWidth(this) - PhoneUi.dp(this, 32);
+        int cardWidth = (available - gap) / COLUMNS;
+        LinearLayout row = null;
+        for (int index = 0; index < tiles.size(); index++) {
+            if (index % COLUMNS == 0) {
+                row = PhoneUi.row(this);
+                row.setPadding(0, 0, 0, gap);
+                content.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            }
+            Tile tile = tiles.get(index);
+            View card = tileCard(tile, cardWidth);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(cardWidth, -2);
+            if (index % COLUMNS != 0) lp.leftMargin = gap;
+            row.addView(card, lp);
+            if (index % COLUMNS == COLUMNS - 1) row = null;
+        }
+        if (row != null) {
+            for (int pad = tiles.size() % COLUMNS; pad > 0 && pad < COLUMNS; pad++) {
+                View spacer = new View(this);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(cardWidth, 1);
+                lp.leftMargin = gap;
+                row.addView(spacer, lp);
+            }
+        }
+    }
+
+    private View tileCard(final Tile tile, int cardWidth) {
+        LinearLayout card = PhoneUi.column(this);
+        card.setBackground(PhoneUi.rounded(PhoneUi.CARD, 12, this));
+        card.setClickable(true);
+        card.setOnClickListener(v -> openDetail(tile));
+
+        ImageView image = new ImageView(this);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        image.setBackgroundColor(0xFF23262E);
+        card.addView(image, new LinearLayout.LayoutParams(cardWidth, Math.round(cardWidth * 4f / 3f)));
+        ImageLoader.load(image, tile.cover);
+
+        TextView name = PhoneUi.text(this, tile.title, 13, PhoneUi.TEXT);
+        name.setMaxLines(2);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        name.setPadding(PhoneUi.dp(this, 8), PhoneUi.dp(this, 7), PhoneUi.dp(this, 8), 0);
+        card.addView(name);
+
+        if (!tile.meta.isEmpty()) {
+            TextView meta = PhoneUi.text(this, tile.meta, 11, PhoneUi.DIM);
+            meta.setPadding(PhoneUi.dp(this, 8), PhoneUi.dp(this, 3), PhoneUi.dp(this, 8), 0);
+            card.addView(meta);
+        }
+
+        int innerWidth = cardWidth - PhoneUi.dp(this, 16);
+        if (tile.progress >= 0) {
+            FrameLayout track = new FrameLayout(this);
+            track.setBackground(PhoneUi.rounded(0xFF2A2E36, 2, this));
+            View fill = new View(this);
+            fill.setBackground(PhoneUi.rounded(PhoneUi.ACCENT, 2, this));
+            int barHeight = PhoneUi.dp(this, 3);
+            track.addView(fill, new FrameLayout.LayoutParams(
+                    Math.max(PhoneUi.dp(this, 4), Math.round(innerWidth * tile.progress / 100f)), barHeight));
+            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(innerWidth, barHeight);
+            barLp.leftMargin = PhoneUi.dp(this, 8);
+            barLp.rightMargin = PhoneUi.dp(this, 8);
+            barLp.topMargin = PhoneUi.dp(this, 6);
+            barLp.bottomMargin = PhoneUi.dp(this, 10);
+            card.addView(track, barLp);
+        } else {
+            card.setPadding(0, 0, 0, PhoneUi.dp(this, 8));
+        }
+        return card;
+    }
+
+    // ------------------------------------------------------------------ 控件与跳转
+
+    private TextView emptyText(String message) {
+        TextView view = PhoneUi.text(this, message, 12, PhoneUi.DIM);
+        view.setLineSpacing(PhoneUi.dp(this, 3), 1f);
+        return view;
     }
 
     private void loadReservations() {
@@ -286,91 +434,13 @@ public class MineActivity extends Activity {
         });
     }
 
-    private View reservationCard(Reservations.Item item) {
-        Api.Series series = new Api.Series();
-        series.seriesId = item.id;
-        series.title = item.title;
-        series.cover = item.cover;
-        series.episodeCount = item.episodeCount;
-        String meta;
-        if (item.online) {
-            meta = "已上线" + (item.episodeCount > 0 ? " · 共 " + item.episodeCount + " 集" : "");
-        } else if (!item.note.isEmpty()) {
-            meta = item.note;
-        } else if (item.publishAt > 0) {
-            meta = "预计 " + new SimpleDateFormat("M月d日", Locale.CHINA).format(new Date(item.publishAt)) + " 上线";
-        } else {
-            meta = "待上线";
-        }
-        return card(series, meta, "", item.online ? "去看" : "查看", item.online);
-    }
-
-    /** 卡片列表项：封面 + 剧名 + 一行说明 + 右侧按钮。 */
-    private View card(Api.Series series, String meta, String progress, String action, boolean primary) {
-        LinearLayout row = PhoneUi.row(this);
-        row.setBackground(PhoneUi.rounded(PhoneUi.CARD, 12, this));
-        row.setPadding(PhoneUi.dp(this, 10), PhoneUi.dp(this, 10), PhoneUi.dp(this, 10), PhoneUi.dp(this, 10));
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
-        rowLp.bottomMargin = PhoneUi.dp(this, 10);
-        row.setLayoutParams(rowLp);
-        row.setOnClickListener(v -> openDetail(series));
-
-        int thumbWidth = PhoneUi.dp(this, 72);
-        ImageView cover = new ImageView(this);
-        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        cover.setBackgroundColor(0xFF23262E);
-        row.addView(cover, new LinearLayout.LayoutParams(thumbWidth, Math.round(thumbWidth * 4f / 3f)));
-        ImageLoader.load(cover, series.cover);
-
-        LinearLayout copy = PhoneUi.column(this);
-        copy.setPadding(PhoneUi.dp(this, 12), 0, PhoneUi.dp(this, 8), 0);
-        TextView name = PhoneUi.text(this, series.title, 15, PhoneUi.TEXT);
-        name.setMaxLines(2);
-        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        copy.addView(name);
-        if (meta != null && !meta.isEmpty()) {
-            TextView metaView = PhoneUi.text(this, meta, 12, PhoneUi.DIM);
-            metaView.setPadding(0, PhoneUi.dp(this, 4), 0, 0);
-            copy.addView(metaView);
-        }
-        if (progress != null && !progress.isEmpty()) {
-            TextView progressView = PhoneUi.text(this, progress, 11, PhoneUi.ACCENT);
-            progressView.setPadding(0, PhoneUi.dp(this, 3), 0, 0);
-            copy.addView(progressView);
-        }
-        row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
-
-        TextView actionView = PhoneUi.button(this, action, primary);
-        actionView.setOnClickListener(v -> openDetail(series));
-        row.addView(actionView, new LinearLayout.LayoutParams(-2, -2));
-        return row;
-    }
-
-    private TextView section(String title) {
-        TextView heading = PhoneUi.title(this, title, 15);
-        heading.setPadding(0, PhoneUi.dp(this, 14), 0, PhoneUi.dp(this, 8));
-        return heading;
-    }
-
-    private TextView emptyText(String message) {
-        TextView view = PhoneUi.text(this, message, 12, PhoneUi.DIM);
-        view.setLineSpacing(PhoneUi.dp(this, 3), 1f);
-        return view;
-    }
-
-    private static String percent(long position, long duration) {
-        if (duration <= 0) return "";
-        int value = (int) Math.max(0, Math.min(100, position * 100 / duration));
-        return "进度 " + value + "%";
-    }
-
-    private void openDetail(Api.Series series) {
+    private void openDetail(Tile tile) {
         Intent intent = new Intent(this, DetailActivity.class);
-        intent.putExtra(DetailActivity.EXTRA_ID, series.seriesId);
-        intent.putExtra(DetailActivity.EXTRA_TITLE, series.title);
-        intent.putExtra(DetailActivity.EXTRA_COVER, series.cover);
-        intent.putExtra(DetailActivity.EXTRA_INTRO, series.intro);
-        intent.putExtra(DetailActivity.EXTRA_COUNT, series.episodeCount);
+        intent.putExtra(DetailActivity.EXTRA_ID, tile.id);
+        intent.putExtra(DetailActivity.EXTRA_TITLE, tile.title);
+        intent.putExtra(DetailActivity.EXTRA_COVER, tile.cover);
+        intent.putExtra(DetailActivity.EXTRA_INTRO, tile.intro);
+        intent.putExtra(DetailActivity.EXTRA_COUNT, tile.count);
         startActivity(intent);
     }
 }
