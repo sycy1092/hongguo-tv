@@ -82,9 +82,12 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     private FrameLayout videoBox;
     private LinearLayout topBar, bottomBar;
-    private TextView statusView, timeView, titleView, playPause;
+    private TextView statusView, timeView, titleView, playPause, fullscreenBtn;
     private SeekBar seekBar;
     private boolean dragging;
+    /** 最近一次视频的真实宽高，横竖屏切换后按它重新摆画面。 */
+    private int videoWidth, videoHeight;
+    private boolean fullscreen;
     private final Runnable hideControls = () -> setControlsVisible(false);
 
     @Override protected void onCreate(Bundle saved) {
@@ -123,6 +126,11 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         releasePlayer();
         preparer = null;
         ui.removeCallbacksAndMessages(null);
+        // 退出播放页时把方向还给竖屏，别让列表页停在横屏。
+        if (fullscreen) {
+            fullscreen = false;
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        }
     }
 
     private void parseEpisodes(String json) {
@@ -224,6 +232,13 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         nextLp.leftMargin = PhoneUi.dp(this, 8);
         buttonRow.addView(next, nextLp);
         buttonRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        // 横版片源才有全屏按钮：竖屏片源本来就铺满，用不上。
+        fullscreenBtn = PhoneUi.button(this, "全屏", false);
+        fullscreenBtn.setVisibility(View.GONE);
+        fullscreenBtn.setOnClickListener(v -> toggleFullscreen());
+        LinearLayout.LayoutParams fullLp = new LinearLayout.LayoutParams(-2, -2);
+        fullLp.rightMargin = PhoneUi.dp(this, 8);
+        buttonRow.addView(fullscreenBtn, fullLp);
         TextView picker = PhoneUi.button(this, "选集", false);
         picker.setOnClickListener(v -> showEpisodePicker());
         buttonRow.addView(picker);
@@ -369,12 +384,65 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
      */
     private void setStageAspect(int videoWidth, int videoHeight) {
         if (videoBox == null || surfaceView == null || videoWidth <= 0 || videoHeight <= 0) return;
+        this.videoWidth = videoWidth;
+        this.videoHeight = videoHeight;
         int screenWidth = getResources().getDisplayMetrics().widthPixels;
         int screenHeight = getResources().getDisplayMetrics().heightPixels;
         float scale = Math.min((float) screenWidth / videoWidth, (float) screenHeight / videoHeight);
         int width = Math.round(videoWidth * scale);
         int height = Math.round(videoHeight * scale);
         surfaceView.setLayoutParams(new FrameLayout.LayoutParams(width, height, Gravity.CENTER));
+        // 横版片源才给「全屏」：竖屏片源竖着看已经铺满。
+        boolean landscape = videoWidth > videoHeight;
+        if (!landscape && fullscreen) {
+            // 换到竖版片源时别把用户留在横屏里。
+            fullscreen = false;
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            applySystemBars();
+        }
+        if (fullscreenBtn != null) {
+            fullscreenBtn.setVisibility(landscape ? View.VISIBLE : View.GONE);
+            fullscreenBtn.setText(fullscreen ? "退出全屏" : "全屏");
+        }
+    }
+
+    /** 横版片源切全屏：转 90° + 隐藏系统栏；再点一次回到竖屏。 */
+    private void toggleFullscreen() {
+        if (videoWidth <= 0 || videoWidth <= videoHeight) return;
+        fullscreen = !fullscreen;
+        if (fullscreen) {
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        } else {
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        }
+        applySystemBars();
+        if (fullscreenBtn != null) fullscreenBtn.setText(fullscreen ? "退出全屏" : "全屏");
+        ui.postDelayed(this::applyStage, 300);
+        scheduleHide();
+    }
+
+    /** 旋转后按新的屏幕尺寸重算画面，别等下一集才纠正。 */
+    private void applyStage() {
+        if (videoWidth > 0 && videoHeight > 0) setStageAspect(videoWidth, videoHeight);
+    }
+
+    private void applySystemBars() {
+        android.view.View decor = getWindow().getDecorView();
+        if (fullscreen) {
+            decor.setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        } else {
+            decor.setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_VISIBLE);
+        }
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        applyStage();
     }
 
     /** 准备并播放第 position 集。取流和解密都在后台线程。 */
