@@ -49,6 +49,13 @@ public class DiscoverActivity extends Activity {
         api = new Api(this);
         buildUi();
         load(true);
+        // 调试/验收用：adb 拉起时可以把登录码直接带进来（只在 debug 构建生效）。
+        if (cn.hongguo.tv.BuildConfig.DEBUG) {
+            String code = getIntent() == null ? null : getIntent().getStringExtra("importCode");
+            if (code != null && !code.isEmpty()) {
+                startActivity(new Intent(this, LoginActivity.class).putExtra(LoginActivity.EXTRA_IMPORT_CODE, code));
+            }
+        }
     }
 
     @Override protected void onDestroy() {

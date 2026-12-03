@@ -24,11 +24,13 @@ import cn.hongguo.tv.account.AccountApi;
 public class LoginActivity extends Activity {
 
     private static final String TAG = "HgPhoneLogin";
+    /** 调试/验收：adb 直接带登录码进来（仅 debug 构建使用）。 */
+    static final String EXTRA_IMPORT_CODE = "importCode";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private AccountApi accountApi;
-    private EditText mobileInput, codeInput;
-    private TextView status, sendBtn, loginBtn;
+    private EditText mobileInput, codeInput, importInput;
+    private TextView status, sendBtn, loginBtn, importBtn;
     private String ticket = "";
     private long sendAt;
     private boolean busy;
@@ -50,6 +52,13 @@ public class LoginActivity extends Activity {
         super.onCreate(saved);
         accountApi = new AccountApi(this);
         buildUi();
+        if (cn.hongguo.tv.BuildConfig.DEBUG) {
+            String code = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_IMPORT_CODE);
+            if (code != null && !code.isEmpty() && importInput != null) {
+                importInput.setText(code);
+                importSession();
+            }
+        }
     }
 
     @Override protected void onDestroy() {
@@ -119,6 +128,27 @@ public class LoginActivity extends Activity {
         status.setPadding(0, PhoneUi.dp(this, 12), 0, 0);
         root.addView(status);
 
+        // 第二种登录：从电脑版导入。上游对调试包的短信登录会拦（“为了安全不支持”），
+        // 但电脑版能登录，所以直接把它的会话搬过来。
+        TextView or = PhoneUi.text(this, "—— 或者 ——", 11, PhoneUi.DIM);
+        or.setGravity(Gravity.CENTER);
+        or.setPadding(0, PhoneUi.dp(this, 22), 0, PhoneUi.dp(this, 10));
+        root.addView(or);
+        TextView importHint = PhoneUi.text(this,
+                "从电脑导入登录：电脑版已登录时，在电脑上运行 tools\\export-login.ps1 -Clipboard，"
+                        + "把复制的码粘贴到下面。", 12, PhoneUi.DIM);
+        importHint.setLineSpacing(PhoneUi.dp(this, 3), 1f);
+        root.addView(importHint);
+        importInput = field("粘贴电脑版导出的登录码", InputType.TYPE_CLASS_TEXT);
+        importInput.setSingleLine(false);
+        importInput.setMaxLines(4);
+        root.addView(importInput, inputLp());
+        importBtn = PhoneUi.button(this, "导入登录", false);
+        importBtn.setOnClickListener(v -> importSession());
+        LinearLayout.LayoutParams importLp = new LinearLayout.LayoutParams(-1, -2);
+        importLp.topMargin = PhoneUi.dp(this, 10);
+        root.addView(importBtn, importLp);
+
         setContentView(root);
     }
 
@@ -145,6 +175,66 @@ public class LoginActivity extends Activity {
     private String mobile() {
         String value = mobileInput.getText().toString().replaceAll("[^0-9]", "");
         return value.length() == 11 ? value : "";
+    }
+
+    /**
+     * 从电脑版导入登录态：解析电脑导出的码 → 先写本机 → 用 userInfo 核对 →
+     * 核对不过就恢复原来的登录态，不留下半截会话。
+     */
+    private void importSession() {
+        if (busy) return;
+        final String typed = importInput.getText().toString().replaceAll("\\s+", "");
+        if (typed.isEmpty()) {
+            status.setText("先把电脑上导出的登录码粘贴进来");
+            return;
+        }
+        final LoginCode.Session session;
+        try {
+            session = LoginCode.parse(typed);
+        } catch (Exception error) {
+            status.setText("登录码格式不对，重新从电脑复制一次");
+            return;
+        }
+        if (!session.usable()) {
+            status.setText("这段码里没有登录态，请在电脑版重新导出");
+            return;
+        }
+        final String cookie = session.cookie;
+        final String token = session.token;
+        final String uid = session.uid;
+        final String name = session.name;
+
+        busy = true;
+        importBtn.setEnabled(false);
+        status.setText("正在核对登录态…");
+        final Account before = Account.load(this);
+        Account.save(this, cookie, token, uid, name, "");
+        new Thread(() -> {
+            boolean ok = false;
+            String message = "";
+            try {
+                JSONObject info = accountApi.userInfo();
+                ok = info != null && info.optInt("code", -1) == 0;
+                if (!ok) message = info == null ? "电脑版登录态已失效" : failure(info);
+            } catch (Exception error) {
+                message = error.getMessage() == null ? "电脑版登录态已失效，请在电脑版重新登录后再导出" : error.getMessage();
+            }
+            final boolean good = ok;
+            final String detail = message;
+            ui.post(() -> {
+                busy = false;
+                importBtn.setEnabled(true);
+                if (good) {
+                    status.setText("导入成功");
+                    cn.hongguo.tv.cache.LibraryRepository.get(this).sync(true);
+                    finish();
+                } else {
+                    // 核对失败就还原，别把用户原来的登录态弄丢。
+                    Account.save(this, before.cookie, before.token, before.uid, before.userName, before.mobile);
+                    status.setText(detail.isEmpty() ? "导入失败，电脑版登录态可能已失效" : detail);
+                }
+            });
+        }, "phone-import").start();
     }
 
     private void sendCode() {
