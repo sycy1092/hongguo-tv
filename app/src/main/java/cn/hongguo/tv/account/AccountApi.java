@@ -88,7 +88,9 @@ public final class AccountApi {
         form.put("type", xorHex(SMS_TYPE));
         form.put("unbind_exist", xorHex("1"));
         form.put("auto_read", "0");
-        return passportPost("/passport/mobile/send_code/v1/", form, "").body;
+        JSONObject reply = passportPost("/passport/mobile/send_code/v1/", form, "").body;
+        logPassport("send_code", reply);
+        return reply;
     }
 
     /**
@@ -106,6 +108,7 @@ public final class AccountApi {
         }
         PassportReply response = passportPost("/passport/mobile/sms_login/", form, "");
         JSONObject j = response.body;
+        logPassport("sms_login", j);
         if (!ok(j)) return new SmsReply(j, null);
         String cookie = response.cookies;
         String token = extractToken(j);
@@ -422,6 +425,25 @@ public final class AccountApi {
         final JSONObject body;
         final String cookies;
         PassportReply(JSONObject body, String cookies) { this.body = body; this.cookies = cookies; }
+    }
+
+    /** 仅在调试包把护照响应落到文件，方便排查「为了安全」这类服务端拒绝。 */
+    private void logPassport(String stage, JSONObject body) {
+        if (!cn.hongguo.tv.BuildConfig.DEBUG || body == null) return;
+        try {
+            JSONObject data = body.optJSONObject("data");
+            StringBuilder keys = new StringBuilder();
+            if (data != null) {
+                java.util.Iterator<String> it = data.keys();
+                while (it.hasNext()) keys.append(it.next()).append(",");
+            }
+            java.io.FileWriter w = new java.io.FileWriter(new java.io.File(context.getFilesDir(), "passport.log"), true);
+            w.write(stage + " code=" + body.optInt("code", -1)
+                    + " message=" + body.optString("message", "")
+                    + " desc=" + (data == null ? "" : data.optString("description", ""))
+                    + " keys=" + keys + "\n");
+            w.close();
+        } catch (Exception ignored) { }
     }
 
     private Map<String, String> passportForm() {

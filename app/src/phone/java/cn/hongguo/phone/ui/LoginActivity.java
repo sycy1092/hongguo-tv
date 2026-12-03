@@ -324,13 +324,27 @@ public class LoginActivity extends Activity {
     private static String failure(JSONObject body) {
         if (body == null) return "服务没有响应，请重试";
         if (body.optInt("code", 0) != 0) {
-            return body.optString("message", body.optString("description", "请求失败，请重试"));
+            return explain(body.optString("message", body.optString("description", "请求失败，请重试")));
         }
         JSONObject data = body.optJSONObject("data");
         if (data == null) return null;
         int errorCode = data.optInt("error_code", 0);
         if (errorCode == 0) return null;
         String message = data.optString("description", data.optString("message", ""));
-        return message.isEmpty() ? "请求未通过（错误码 " + errorCode + "），请重试" : message;
+        return message.isEmpty() ? "请求未通过（错误码 " + errorCode + "），请重试" : explain(message);
+    }
+
+    /**
+     * 服务端把验证码登录关掉时（「为了保证账号安全，暂不支持此操作」）给出可操作的出路，
+     * 而不是把这句话原样丢给用户。
+     */
+    private static String explain(String message) {
+        if (message == null) return null;
+        if (message.contains("账号安全") || message.contains("暂不支持此操作")
+                || message.contains("禁止此方式")) {
+            return "这个账号的验证码登录被服务端关掉了（为了保证账号安全）。"
+                    + "改用下面的「从电脑导入登录」：在电脑版导出登录码后粘贴进来即可。";
+        }
+        return message;
     }
 }
