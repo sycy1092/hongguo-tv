@@ -22,6 +22,7 @@ final class EpisodePrefetcher {
     private final EpisodePreparer preparer;
 
     private Thread worker;
+    private int cap = PhoneTracks.DEFAULT_CAP;
     private volatile boolean cancelled;
     private PreparationCancellation cancellation;
 
@@ -41,8 +42,9 @@ final class EpisodePrefetcher {
     }
 
     /** vids 是当前集之后的集（按顺序），最多取前 AHEAD 个。 */
-    void start(final List<String> vids) {
+    void start(final List<String> vids, int qualityCap) {
         cancel();
+        cap = qualityCap > 0 ? qualityCap : PhoneTracks.DEFAULT_CAP;
         if (vids == null || vids.isEmpty()) return;
         cancelled = false;
         worker = new Thread(() -> {
@@ -52,7 +54,7 @@ final class EpisodePrefetcher {
                 started++;
                 if (vid == null || vid.isEmpty()) continue;
                 try {
-                    TrackPicker.Track track = PhoneTracks.pick(api, vid);
+                    TrackPicker.Track track = PhoneTracks.pick(api, vid, cap);
                     if (cache.has(vid, track.definition)) continue;
                     if (cancelled) return;
                     PreparationCancellation token = new PreparationCancellation();
@@ -61,7 +63,7 @@ final class EpisodePrefetcher {
                         @Override public void onProgress(String stage, int pct) { }
                         @Override public void onDone(java.io.File plain) { }
                         @Override public void onError(String message) { }
-                    }, () -> PhoneTracks.pick(api, vid));
+                    }, () -> PhoneTracks.pick(api, vid, cap));
                 } catch (Exception ignored) {
                     // 某一集取不到就跳过，让前台播放继续。
                 } finally {

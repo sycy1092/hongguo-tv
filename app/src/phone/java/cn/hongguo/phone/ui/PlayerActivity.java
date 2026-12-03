@@ -93,8 +93,11 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     /** 本集是不是自动连播过来的（用来决定"没有清晰度"时跳过还是报错）。 */
     private boolean automaticAdvance;
     private EpisodePrefetcher prefetcher;
-    private TextView speedBtn;
+    private TextView speedBtn, qualityBtn;
     private float speed = 1f;
+    /** 清晰度上限（1080/720/540…），来自本机偏好。 */
+    private int qualityCap = PhoneTracks.DEFAULT_CAP;
+    private String currentDefinition = "";
     private final Runnable hideControls = () -> setControlsVisible(false);
 
     @Override protected void onCreate(Bundle saved) {
@@ -111,6 +114,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         preparer = new EpisodePreparer(cache);
         prefetcher = new EpisodePrefetcher(api, cache, preparer);
         speed = getSharedPreferences(PREFS, MODE_PRIVATE).getFloat("speed", 1f);
+        qualityCap = getSharedPreferences(PREFS, MODE_PRIVATE).getInt("quality", PhoneTracks.DEFAULT_CAP);
 
         buildUi();
         if (episodes.isEmpty()) {
@@ -216,6 +220,14 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         speedBtn.setBackground(PhoneUi.rounded(PhoneUi.CARD, 8, 0x33FFFFFF, this));
         speedBtn.setOnClickListener(v -> cycleSpeed());
         progressRow.addView(speedBtn);
+        qualityBtn = PhoneUi.text(this, qualityLabel(), 12, PhoneUi.ACCENT);
+        qualityBtn.setPadding(PhoneUi.dp(this, 8), PhoneUi.dp(this, 4),
+                PhoneUi.dp(this, 8), PhoneUi.dp(this, 4));
+        qualityBtn.setBackground(PhoneUi.rounded(PhoneUi.CARD, 8, 0x33FFFFFF, this));
+        qualityBtn.setOnClickListener(v -> showQualityPicker());
+        LinearLayout.LayoutParams qualityLp = new LinearLayout.LayoutParams(-2, -2);
+        qualityLp.leftMargin = PhoneUi.dp(this, 6);
+        progressRow.addView(qualityBtn, qualityLp);
         bottomBar.addView(progressRow);
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
@@ -393,6 +405,98 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         dialog.setOnDismissListener(d -> scheduleHide());
     }
 
+    private String qualityLabel() {
+        if (currentDefinition == null || currentDefinition.isEmpty()) return "画质";
+        return currentDefinition.toUpperCase(Locale.US);
+    }
+
+    /** 读取当前集的可解码清晰度，弹窗让用户选。 */
+    private void showQualityPicker() {
+        if (episodes.isEmpty()) return;
+        final String vid = episodes.get(Math.min(index, episodes.size() - 1)).vid;
+        ui.removeCallbacks(hideControls);
+        statusView.setVisibility(View.VISIBLE);
+        statusView.setText("正在读取清晰度…");
+        new Thread(() -> {
+            try {
+                final List<TrackPicker.Track> tracks = PhoneTracks.list(api, vid);
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    statusView.setVisibility(View.GONE);
+                    showQualityDialog(tracks);
+                });
+            } catch (Exception error) {
+                Log.w(TAG, "清晰度读取失败", error);
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    statusView.setVisibility(View.VISIBLE);
+                    statusView.setText("清晰度暂时读不到，稍后再试");
+                    ui.postDelayed(() -> statusView.setVisibility(View.GONE), 1800);
+                });
+            }
+        }, "quality-list").start();
+    }
+
+    private void showQualityDialog(List<TrackPicker.Track> tracks) {
+        if (tracks.isEmpty()) {
+            statusView.setVisibility(View.VISIBLE);
+            statusView.setText("这集只有一种清晰度");
+            ui.postDelayed(() -> statusView.setVisibility(View.GONE), 1500);
+            return;
+        }
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout panel = PhoneUi.column(this);
+        panel.setBackground(PhoneUi.rounded(0xFF191C22, 16, 0xFF2A2E36, this));
+        panel.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 12),
+                PhoneUi.dp(this, 16), PhoneUi.dp(this, 12));
+        panel.addView(PhoneUi.title(this, "清晰度", 16));
+        TextView hint = PhoneUi.text(this, "选完会按当前进度重新加载这一集", 11, PhoneUi.DIM);
+        hint.setPadding(0, PhoneUi.dp(this, 4), 0, PhoneUi.dp(this, 8));
+        panel.addView(hint);
+        for (TrackPicker.Track track : tracks) {
+            String label = track.definition.toUpperCase(Locale.US)
+                    + "  " + track.width + "×" + track.height
+                    + (track.size > 0 ? "  " + Math.round(track.size / 1048576f) + "MB" : "");
+            boolean current = track.definition.equals(currentDefinition);
+            TextView row = PhoneUi.button(this, label, current);
+            row.setOnClickListener(v -> {
+                dialog.dismiss();
+                applyQuality(track);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = PhoneUi.dp(this, 8);
+            panel.addView(row, lp);
+        }
+        scroll.addView(panel, new ScrollView.LayoutParams(-1, -2));
+        dialog.setContentView(scroll);
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.dimAmount = 0.55f;
+            params.gravity = Gravity.CENTER;
+            params.width = Math.round(getResources().getDisplayMetrics().widthPixels * 0.82f);
+            params.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            window.setAttributes(params);
+        }
+        dialog.setOnDismissListener(d -> scheduleHide());
+    }
+
+    /** 切换清晰度：记住偏好，再按同一集重新准备（会自动从当前进度续上）。 */
+    private void applyQuality(TrackPicker.Track track) {
+        int cap = Math.max(240, PhoneTracks.shortSide(track));
+        qualityCap = cap;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt("quality", cap).apply();
+        if (track.definition.equals(currentDefinition)) return;
+        statusView.setVisibility(View.VISIBLE);
+        statusView.setText("正在切换到 " + track.definition.toUpperCase(Locale.US) + "…");
+        play(index);
+    }
+
     /**
      * 画面满屏居中：按视频真实比例在整屏里等比缩放。
      *
@@ -486,7 +590,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             try {
                 TrackPicker.Track track;
                 try {
-                    track = PhoneTracks.pick(api, episode.vid);
+                    track = PhoneTracks.pick(api, episode.vid, qualityCap);
                 } catch (PhoneTracks.Unavailable unavailable) {
                     // 自动连播时遇到没有可解码清晰度的集，跳过它继续往下播，别停在这里。
                     if (auto && index + 1 < episodes.size()) {
@@ -505,7 +609,10 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 final TrackPicker.Track selected = track;
                 final int trackWidth = selected.width, trackHeight = selected.height;
                 ui.post(() -> {
-                    if (!isFinishing() && !isDestroyed()) setStageAspect(trackWidth, trackHeight);
+                    if (isFinishing() || isDestroyed()) return;
+                    currentDefinition = selected.definition;
+                    if (qualityBtn != null) qualityBtn.setText(qualityLabel());
+                    setStageAspect(trackWidth, trackHeight);
                 });
                 preparer.prepare(episode.vid, selected, cancellation, new EpisodePreparer.Listener() {
                     @Override public void onProgress(String stage, int pct) {
@@ -518,7 +625,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     @Override public void onError(String message) {
                         fail(request, message);
                     }
-                }, () -> PhoneTracks.pick(api, episode.vid));
+                }, () -> PhoneTracks.pick(api, episode.vid, qualityCap));
             } catch (Exception error) {
                 Log.w(TAG, "准备失败", error);
                 fail(request, error.getMessage() == null || error.getMessage().isEmpty()
@@ -633,7 +740,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         for (int i = index + 1; i < episodes.size() && ahead.size() < 5; i++) {
             ahead.add(episodes.get(i).vid);
         }
-        prefetcher.start(ahead);
+        prefetcher.start(ahead, qualityCap);
     }
 
     private void togglePlayPause() {

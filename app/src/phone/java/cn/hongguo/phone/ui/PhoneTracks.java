@@ -3,6 +3,11 @@ package cn.hongguo.phone.ui;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 import cn.hongguo.tv.api.Api;
 import cn.hongguo.tv.media.TrackPicker;
@@ -15,6 +20,9 @@ import cn.hongguo.tv.media.TrackPicker;
  */
 final class PhoneTracks {
 
+    /** 默认上限：1080p。用户选了更低画质就按选择的档位取。 */
+    static final int DEFAULT_CAP = 1080;
+
     private PhoneTracks() {}
 
     static final class Unavailable extends IOException {
@@ -23,28 +31,55 @@ final class PhoneTracks {
         }
     }
 
-    static TrackPicker.Track pick(Api api, String vid) throws IOException {
-        JSONObject model = api.videoModel(vid);
-        JSONObject videoModel = Api.findVideoModel(model, vid);
-        if (videoModel == null) throw new IOException("这集暂时没有播放地址");
-        TrackPicker.Track track = tryPick(videoModel);
-        if (track != null) return track;
-        // 模型里只有 ByteVC2 之类本机解不了的轨道时，按 PC 客户端方式重取兼容轨道。
-        JSONObject compatible = api.compatibleVideoModel(videoModel, vid);
-        JSONObject compatibleModel = compatible == null ? null : Api.findVideoModel(compatible, vid);
-        if (compatibleModel == null) compatibleModel = compatible;
-        if (compatibleModel != null) {
-            track = tryPick(compatibleModel);
-            if (track != null) return track;
+    /** 按清晰度上限取一档可解码轨道（竖版片源按短边算清晰度）。 */
+    static TrackPicker.Track pick(Api api, String vid, int cap) throws IOException {
+        List<TrackPicker.Track> tracks = list(api, vid);
+        for (TrackPicker.Track track : tracks) {
+            if (shortSide(track) <= cap && track.decodable()) return track;
+        }
+        // 没有低于上限的档位时退回最高可解码档（和 TV 端一致，别直接失败）。
+        for (TrackPicker.Track track : tracks) {
+            if (track.decodable()) return track;
         }
         throw new Unavailable();
     }
 
-    private static TrackPicker.Track tryPick(JSONObject model) {
-        try {
-            return TrackPicker.pick(model, 1080);
-        } catch (Exception unable) {
-            return null;
+    /** 「多少 P」看短边：1080×1920 的竖版就是 1080P，1920×1080 的横版也一样。 */
+    static int shortSide(TrackPicker.Track track) {
+        return Math.min(track.width, track.height);
+    }
+
+    /**
+     * 这一集所有可解码的轨道，按分辨率从高到低、同名清晰度去重。
+     *
+     * 模型里只有 PC 解不了的轨道时，会再按 PC 客户端方式重取一次兼容轨道。
+     */
+    static List<TrackPicker.Track> list(Api api, String vid) throws IOException {
+        JSONObject model = api.videoModel(vid);
+        JSONObject videoModel = Api.findVideoModel(model, vid);
+        if (videoModel == null) throw new IOException("这集暂时没有播放地址");
+        List<TrackPicker.Track> tracks = collect(videoModel);
+        if (tracks.isEmpty()) {
+            JSONObject compatible = api.compatibleVideoModel(videoModel, vid);
+            JSONObject compatibleModel = compatible == null ? null : Api.findVideoModel(compatible, vid);
+            if (compatibleModel == null) compatibleModel = compatible;
+            if (compatibleModel != null) tracks = collect(compatibleModel);
         }
+        return tracks;
+    }
+
+    private static List<TrackPicker.Track> collect(JSONObject model) {
+        Map<String, TrackPicker.Track> byDefinition = new LinkedHashMap<>();
+        for (int cap : new int[]{1080, 720, 540, 480, 360, 0}) {
+            try {
+                TrackPicker.Track track = TrackPicker.pick(model, cap);
+                if (track != null && track.decodable()) byDefinition.put(track.definition, track);
+            } catch (Exception ignored) {
+                // 这一档挑不到就继续试更低的。
+            }
+        }
+        List<TrackPicker.Track> tracks = new ArrayList<>(byDefinition.values());
+        Collections.sort(tracks, (left, right) -> Integer.compare(shortSide(right), shortSide(left)));
+        return tracks;
     }
 }
