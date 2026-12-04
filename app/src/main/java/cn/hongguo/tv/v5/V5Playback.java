@@ -32,12 +32,15 @@ public final class V5Playback {
         merged.put("device_platform", "android");
         merged.put("os", "android");
         merged.put("_rticket", String.valueOf(milliseconds));
+        merged.put("need_personal_recommend", "1");
+        merged.remove("rom_version");
+        merged.put("device_brand", lower(merged.get("device_brand")));
 
         String[] names = ("device_platform os ssmix _rticket cdid channel aid app_name version_code " +
                 "version_name manifest_version_code update_version_code resolution dpi device_type " +
                 "device_brand language os_api os_version ac host_abi dragon_device_type pv_player " +
                 "compliance_status need_personal_recommend player_so_load is_android_pad_screen " +
-                "rom_version device_id iid klink_egdi").split(" ");
+                "device_id iid klink_egdi").split(" ");
         StringBuilder query = new StringBuilder();
         for (String name : names) {
             String value = merged.get(name);
@@ -60,10 +63,15 @@ public final class V5Playback {
         headers.put("Content-Encoding", "gzip");
         headers.put("Accept", "application/json");
         headers.put("X-Reading-Request", milliseconds + "-" + (100000000 + V5Bootstrap.randomInt(900000000)));
-        headers.put("X-TT-Store-Region", "cn");
+        headers.put("X-TT-Store-Region", "cn-ln");
         headers.put("X-TT-Store-Region-Src", "did");
+        headers.put("Cookie", "install_id=" + params.get("iid") + "; store-region=cn-ln; store-region-src=did");
         headers.put("X-SS-REQ-TICKET", String.valueOf(milliseconds));
         return new V5Bootstrap.Request(request.url, headers, body, request.nextLadon);
+    }
+
+    private static String lower(String value) {
+        return value == null ? null : value.toLowerCase(java.util.Locale.ROOT);
     }
 
     /** Python gzip.compress(…, mtime=0) 的等价物：固定头的 gzip 帧。 */
