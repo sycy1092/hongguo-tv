@@ -664,7 +664,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         preparation = cancellation;
         statusView.setText("第 " + episode.num + " 集 准备中…");
         statusView.setVisibility(View.VISIBLE);
-        setControlsVisible(true);
+        // 默认不显示按钮和进度条，轻点画面才出来。
+        setControlsVisible(false);
 
         new Thread(() -> {
             try {
@@ -748,7 +749,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 statusView.setVisibility(View.GONE);
                 playPause.setText("暂停");
                 seekBar.setMax(media.getDuration());
-                scheduleHide();
+                setControlsVisible(false);
                 tick();
                 startPrefetch();
             });
