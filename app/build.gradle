@@ -155,7 +155,8 @@ dependencies {
     // 用 @aar 会带进 JNA 自带的 libjnidispatch.so，与我们随包的
     // libhongguo_jnidispatch.so 冲突（两份同功能 so，浪费 290KB）。
     // 这里用普通 jar + 显式排除 native，dispatch 只保留我们自己那份。
-    implementation('net.java.dev.jna:jna:5.13.0') {
+    // 临时：用 @aar 拿到官方 android 版 libjnidispatch.so（v5 spike 需要 JNA 真正可用）。
+    implementation('net.java.dev.jna:jna:5.13.0@aar') {
         exclude group: 'net.java.dev.jna', module: 'jna-platform'
     }
 }

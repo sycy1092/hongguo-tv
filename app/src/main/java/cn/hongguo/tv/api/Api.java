@@ -258,6 +258,30 @@ public final class Api {
         }
     }
 
+    /** 临时探针：用本机 SDK 签名直接请求指定主机的取流路由（v5 实验用）。 */
+    public JSONObject v5Post(String host, String path, JSONObject body) throws IOException {
+        String url = "https://" + host + path;
+        Map<String, String> h = headers(true);
+        byte[] bytes = body.toString().getBytes("UTF-8");
+        if (path.startsWith("/novel/player/")) {
+            cn.hongguo.tv.account.ContentBody content = new cn.hongguo.tv.account.ContentBody(body);
+            bytes = content.bytes;
+            h.put("content-encoding", "gzip");
+            h.put("x-ss-stub", content.digest);
+        }
+        h.putAll(signer.sign(url, h, bytes));
+        Http.Response r = Http.post(url, h, bytes, signerAdapter);
+        trace("POST5", path, r.code, r.body == null ? 0 : r.body.length());
+        if (r.body == null || r.body.isEmpty()) {
+            throw new IOException("v5 empty " + r.code);
+        }
+        try {
+            return new JSONObject(r.body);
+        } catch (Exception error) {
+            throw new IOException("v5 nonJSON");
+        }
+    }
+
     private JSONObject post(String path, String jsonBody) throws IOException {
         Map<String,String> requestHeaders = headers(true);
         byte[] bytes = jsonBody.getBytes("UTF-8");
