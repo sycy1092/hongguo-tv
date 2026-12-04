@@ -19,7 +19,7 @@ typedef struct {
 typedef slice_t (*digest_fn)(const slice_t *argument, uint64_t selector, uint64_t seconds);
 
 JNIEXPORT jbyteArray JNICALL
-Java_cn_hongguo_phone_ui_V5DigestSpike_nativeDigest(JNIEnv *env, jclass type,
+Java_cn_hongguo_tv_v5_V5Digest_nativeDigest(JNIEnv *env, jclass type,
                                                     jlong base, jbyteArray payload,
                                                     jint selector, jint seconds) {
     (void) type;

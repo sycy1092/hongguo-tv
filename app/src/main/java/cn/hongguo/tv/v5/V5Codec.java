@@ -272,26 +272,41 @@ public final class V5Codec {
                 fields.put(6, field.value);
             }
         }
-        Object ciphertext = fields.get(6);
-        Object statusValue = fields.get(3);
-        if (!(ciphertext instanceof byte[]) || !(statusValue instanceof Long)) {
-            throw new IllegalArgumentException("incomplete-sdk-response");
+        Object header1 = fields.get(1);
+        Object header2 = fields.get(2);
+        if (!(header1 instanceof Long) || (Long) header1 != 0x20120312L * 2
+                || !(header2 instanceof Long) || (Long) header2 != 2L) {
+            throw new IllegalArgumentException("invalid-sdk-response-header");
         }
-        long rawStatus = (Long) statusValue;
-        long status = (rawStatus >>> 1) ^ -(rawStatus & 1);
-        byte[] decoded = decryptPayload((byte[]) ciphertext, common, inner, true);
+        Object cipher = fields.get(6);
+        if (!(cipher instanceof byte[])) {
+            Object code = fields.get(3);
+            if (code instanceof Long) {
+                throw new IllegalArgumentException("sdk-exchange-refused:" + unzigzag((Long) code));
+            }
+            throw new IllegalArgumentException("missing-sdk-response-ciphertext");
+        }
+        byte[] decoded = decryptPayload((byte[]) cipher, common, inner, true);
         String token = null;
-        long innerStatus = -1;
+        Long statusValue = null;
         for (Field field : wireFields(decoded)) {
-            if (field.number == 1 && field.encoding == 2) token = new String((byte[]) field.value,
-                    java.nio.charset.StandardCharsets.UTF_8);
-            if (field.number == 2 && field.encoding == 0) innerStatus = (Long) field.value;
+            if (field.number == 1 && field.encoding == 2) {
+                token = new String((byte[]) field.value, java.nio.charset.StandardCharsets.UTF_8);
+            } else if (field.number == 2 && field.encoding == 0) {
+                statusValue = (Long) field.value;
+            }
         }
-        if (token == null) throw new IllegalArgumentException("incomplete-sdk-session");
-        return new String[]{token, String.valueOf(status == 200 || status == 202 ? status : innerStatus)};
+        if (token == null || statusValue == null) throw new IllegalArgumentException("incomplete-sdk-session");
+        long status = unzigzag(statusValue);
+        if (status != 200 && status != 202) {
+            throw new IllegalArgumentException("sdk-session-status:" + status);
+        }
+        return new String[]{token, String.valueOf(status)};
     }
 
-
+    private static long unzigzag(long value) {
+        return (value >>> 1) ^ -(value & 1);
+    }
     // ------------------------------------------------------------------ 基元
 
     public static List<Field> wireFields(byte[] data) {

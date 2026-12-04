@@ -53,6 +53,10 @@ public class DiscoverActivity extends Activity {
         if (cn.hongguo.tv.BuildConfig.DEBUG && getIntent() != null) {
             if ("1".equals(getIntent().getStringExtra("v5Spike"))) runDigestSpike();
         }
+        if (cn.hongguo.tv.BuildConfig.DEBUG && getIntent() != null
+                && "1".equals(getIntent().getStringExtra("v5Session"))) {
+            runV5SessionProbe();
+        }
         // 调试/验收用：adb 拉起时可以把登录码直接带进来（只在 debug 构建生效）。
         if (cn.hongguo.tv.BuildConfig.DEBUG) {
             String code = getIntent() == null ? null : getIntent().getStringExtra("importCode");
@@ -145,6 +149,48 @@ public class DiscoverActivity extends Activity {
         // 16MB 栈：SDK 的 digest 内部会递归建表，默认 1MB 容易栈溢出。
         Thread worker = new Thread(null, () -> V5DigestSpike.run(library, out), "v5-spike", 16L * 1024 * 1024);
         worker.setPriority(Thread.MIN_PRIORITY);
+        worker.start();
+    }
+
+    /** 临时：跑一次 v5 会话交换，结果写外部 files/v5session.txt。 */
+    private void runV5SessionProbe() {
+        java.io.File dir = getExternalFilesDir(null);
+        if (dir == null) dir = getFilesDir();
+        final java.io.File out = new java.io.File(dir, "v5session.txt");
+        try {
+            java.io.FileWriter clear = new java.io.FileWriter(out, false);
+            clear.write("");
+            clear.close();
+        } catch (Exception ignored) {
+        }
+        final android.content.Context self = this;
+        Thread worker = new Thread(null, () -> {
+            try {
+                java.io.ByteArrayOutputStream config = new java.io.ByteArrayOutputStream();
+                try (java.io.InputStream input = getAssets().open("sdk-app-config.encoded")) {
+                    byte[] block = new byte[4096];
+                    int count;
+                    while ((count = input.read(block)) > 0) config.write(block, 0, count);
+                }
+                cn.hongguo.tv.v5.V5Codec.Materials materials =
+                        cn.hongguo.tv.v5.V5Codec.decodeAppConfig(config.toByteArray(), "8662");
+                java.io.File lib = new java.io.File(getApplicationInfo().nativeLibraryDir, "libhongguo_signer.so");
+                byte[] imageBytes = java.nio.file.Files.readAllBytes(lib.toPath());
+                cn.hongguo.tv.v5.V5Codec.ImageParts image = cn.hongguo.tv.v5.V5Codec.readSdkImage(imageBytes);
+                boolean digestReady = cn.hongguo.tv.v5.V5Digest.initialize(self);
+                byte[] probe = new byte[52];
+                byte[] digestValue = cn.hongguo.tv.v5.V5Digest.digest(probe, 0, 1700000000);
+                cn.hongguo.tv.v5.V5Session.append(out, "init=" + digestReady + " digest="
+                        + (digestValue == null ? "null" : digestValue.length) + "\\n");
+                cn.hongguo.tv.v5.V5Session.Session session =
+                        cn.hongguo.tv.v5.V5Session.exchange(self, materials, image, out);
+                cn.hongguo.tv.v5.V5Session.append(out, "status=" + session.status
+                        + " tokenLen=" + session.token.length() + "\\n");
+            } catch (Throwable error) {
+                cn.hongguo.tv.v5.V5Session.append(out, "failed " + error.getClass().getSimpleName()
+                        + ": " + String.valueOf(error.getMessage()) + "\\n");
+            }
+        }, "v5-session", 16L * 1024 * 1024);
         worker.start();
     }
 
