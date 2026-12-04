@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 调试包加后缀，桌面上一眼能区分正式包和调试包。 -->
+    <string name="app_name">果果短剧-QA</string>
+</resources>

@@ -94,7 +94,7 @@ public class LoginActivity extends Activity {
         bar.addView(back);
         root.addView(bar);
 
-        TextView brand = PhoneUi.title(this, "红果短剧", 24);
+        TextView brand = PhoneUi.title(this, "果果短剧", 24);
         brand.setTextColor(PhoneUi.ACCENT);
         brand.setPadding(0, PhoneUi.dp(this, 16), 0, PhoneUi.dp(this, 6));
         root.addView(brand);

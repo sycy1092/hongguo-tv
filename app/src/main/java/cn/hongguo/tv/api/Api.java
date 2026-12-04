@@ -207,8 +207,21 @@ public final class Api {
         }
     }
 
+    /** 把每次请求的结果追加到外部 files/net.log，排查「200 空包」时不用连 logcat。 */
+    private void trace(String method, String path, int code, int bytes) {
+        try {
+            java.io.File dir = context.getExternalFilesDir(null);
+            if (dir == null) dir = context.getFilesDir();
+            java.io.FileWriter w = new java.io.FileWriter(new java.io.File(dir, "net.log"), true);
+            w.write(System.currentTimeMillis() + " " + method + " " + path + " -> " + code
+                    + " bytes=" + bytes + "\\n");
+            w.close();
+        } catch (Exception ignored) { }
+    }
+
     private JSONObject get(String path, Map<String, String> extra) throws IOException {
         Http.Response r = Http.get(url(path, extra), headers(false), signerAdapter);
+        trace("GET", path, r.code, r.body == null ? 0 : r.body.length());
         if (r.code == 200 && (r.body == null || r.body.isEmpty())) {
             // 200 + 空包：上游用这个方式表达"这次请求不算数"（风控/会话与设备不匹配）。
             throw new IOException("上游返回空响应（HTTP 200）：多半是登录态和本机设备对不上，"
@@ -238,6 +251,7 @@ public final class Api {
             } catch (org.json.JSONException error) { throw new IOException("请求格式异常"); }
         }
         Http.Response r = Http.post(url(path, null), requestHeaders, bytes, signerAdapter);
+        trace("POST", path, r.code, r.body == null ? 0 : r.body.length());
         if (r.code == 200 && (r.body == null || r.body.isEmpty())) {
             throw new IOException("上游返回空响应（HTTP 200）：多半是登录态和本机设备对不上，"
                     + "去「我的」重新扫码登录一次再试");

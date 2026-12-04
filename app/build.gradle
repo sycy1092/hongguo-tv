@@ -39,7 +39,7 @@ android {
         // 焦点离开自动收起，另有显式「收起」按钮）
         // 1.3.11：修复部分电视显示“没有可播放的清晰度”（按 PC 客户端重取
         // 兼容 App 轨道、按分辨率校验解码能力）；同时打包 arm64 + armv7。
-        versionCode 32
+        versionCode 33
         versionName "1.3.13"
 
 
@@ -106,8 +106,8 @@ android {
             dimension "form"
             applicationId "cn.hongguo.phone"
             // 手机版独立版本线，避免和 TV 的更新检测互相干扰。
-            versionCode 32
-            versionName "0.1.31"
+            versionCode 33
+            versionName "0.1.32"
         }
     }
 
