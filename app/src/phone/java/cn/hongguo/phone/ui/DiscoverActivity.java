@@ -51,12 +51,18 @@ public class DiscoverActivity extends Activity {
         load(true);
         // 临时：v5 移植探针，只在 debug 构建里响应。
         if (cn.hongguo.tv.BuildConfig.DEBUG && getIntent() != null) {
+            if ("1".equals(getIntent().getStringExtra("v5Register"))) runRegisterProbe();
             if ("1".equals(getIntent().getStringExtra("v5Spike"))) runDigestSpike();
         }
         if (cn.hongguo.tv.BuildConfig.DEBUG && getIntent() != null
                 && "1".equals(getIntent().getStringExtra("v5Session"))) {
             runV5SessionProbe();
         }
+        // 首次启动在后台给自己领一台匿名播放设备（不阻塞界面）。
+        if (cn.hongguo.tv.v5.DeviceRegistration.load(this) == null) {
+            new Thread(() -> cn.hongguo.tv.v5.DeviceRegistration.ensure(this), "v5-register").start();
+        }
+
         // 调试/验收用：adb 拉起时可以把登录码直接带进来（只在 debug 构建生效）。
         if (cn.hongguo.tv.BuildConfig.DEBUG) {
             String code = getIntent() == null ? null : getIntent().getStringExtra("importCode");
@@ -149,6 +155,33 @@ public class DiscoverActivity extends Activity {
         // 16MB 栈：SDK 的 digest 内部会递归建表，默认 1MB 容易栈溢出。
         Thread worker = new Thread(null, () -> V5DigestSpike.run(library, out), "v5-spike", 16L * 1024 * 1024);
         worker.setPriority(Thread.MIN_PRIORITY);
+        worker.start();
+    }
+
+    /** 临时：跑一次设备注册，结果写外部 files/v5register.txt。 */
+    private void runRegisterProbe() {
+        java.io.File dir = getExternalFilesDir(null);
+        if (dir == null) dir = getFilesDir();
+        final java.io.File out = new java.io.File(dir, "v5register.txt");
+        try {
+            java.io.FileWriter clear = new java.io.FileWriter(out, false);
+            clear.write("");
+            clear.close();
+        } catch (Exception ignored) {
+        }
+        final android.content.Context self = this;
+        Thread worker = new Thread(null, () -> {
+            long started = System.currentTimeMillis();
+            try {
+                cn.hongguo.tv.v5.DeviceRegistration.Identity identity =
+                        cn.hongguo.tv.v5.DeviceRegistration.register(self);
+                cn.hongguo.tv.v5.V5Session.append(out, "ok device_id=" + identity.deviceId
+                        + " iid=" + identity.iid + " ms=" + (System.currentTimeMillis() - started) + "\\n");
+            } catch (Throwable error) {
+                cn.hongguo.tv.v5.V5Session.append(out, "failed " + error.getClass().getSimpleName()
+                        + ": " + String.valueOf(error.getMessage()) + "\\n");
+            }
+        }, "v5-register", 8L * 1024 * 1024);
         worker.start();
     }
 

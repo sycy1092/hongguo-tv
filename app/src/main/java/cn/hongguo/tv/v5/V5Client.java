@@ -38,6 +38,11 @@ public final class V5Client {
     /** 取一集的 video_model；失败抛 IOException。 */
     public static JSONObject videoModel(Context context, String vid, File trace) throws IOException {
         if (!prepare(context)) throw new IOException("v5 素材不可用");
+        // 首次播放前先给自己领一台匿名设备。
+        DeviceRegistration.Identity identity = DeviceRegistration.ensure(context);
+        if (identity != null && trace != null) {
+            V5Session.append(trace, "v5 device=" + identity.deviceId + "\n");
+        }
         if (token == null) {
             V5Session.Session session = V5Session.ensure(context, materials, image, trace);
             if (session == null) throw new IOException("v5 会话建立失败");
@@ -49,8 +54,21 @@ public final class V5Client {
         try {
             V5Bootstrap.Request request = V5Playback.build(params, vid, token, ladon, milliseconds,
                     materials.signingKey, materials.exchangeKey, image, core);
+            java.util.Map<String, String> cookies = DeviceRegistration.cookies(context);
+            if (!cookies.isEmpty()) {
+                StringBuilder merged = new StringBuilder();
+                for (java.util.Map.Entry<String, String> entry : cookies.entrySet()) {
+                    if (merged.length() > 0) merged.append("; ");
+                    merged.append(entry.getKey()).append('=').append(entry.getValue());
+                }
+                String existing = request.headers.get("Cookie");
+                if (existing != null && !existing.isEmpty()) {
+                    merged.insert(0, existing + "; ");
+                }
+                request.headers.put("Cookie", merged.toString());
+            }
             if (trace != null) {
-                V5Session.append(trace, "v5 req url=" + request.url + "\\n");
+                V5Session.append(trace, "v5 req url=" + request.url + "\n");
                 V5Session.append(trace, "v5 req bodyMd5=" + V5Bootstrap.hex(V5Cipher.md5(request.body))
                         + " len=" + request.body.length + "\\n");
             }

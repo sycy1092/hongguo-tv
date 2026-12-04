@@ -51,11 +51,18 @@ public final class V5Bootstrap {
         String deviceId = "";
         String iid = "";
         String cdid = "";
-        String[] identity = cn.hongguo.tv.account.DeviceIdentity.load(context);
-        if (identity != null) {
-            deviceId = identity[0];
-            iid = identity[1];
-            cdid = identity[2];
+        DeviceRegistration.Identity registered = DeviceRegistration.load(context);
+        if (registered != null) {
+            deviceId = registered.deviceId;
+            iid = registered.iid;
+            cdid = registered.cdid;
+        } else {
+            String[] identity = cn.hongguo.tv.account.DeviceIdentity.load(context);
+            if (identity != null) {
+                deviceId = identity[0];
+                iid = identity[1];
+                cdid = identity[2];
+            }
         }
         DisplayMetrics metrics = metrics(context);
         params.put("aid", "8662");
@@ -98,20 +105,7 @@ public final class V5Bootstrap {
                 overrideBytes = buffer.toByteArray();
             } catch (Exception ignored) {
             }
-        }
-        if (overrideBytes == null) {
-            try {
-                java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
-                try (java.io.InputStream input = context.getAssets().open("playback-device.json")) {
-                    byte[] block = new byte[4096];
-                    int count;
-                    while ((count = input.read(block)) > 0) buffer.write(block, 0, count);
-                }
-                overrideBytes = buffer.toByteArray();
-            } catch (Exception ignored) {
-            }
-        }
-        if (overrideBytes != null) {
+        }        if (overrideBytes != null) {
             try {
                 java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
                 try (java.io.InputStream input = new java.io.FileInputStream(override)) {
