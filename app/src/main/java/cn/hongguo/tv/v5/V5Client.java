@@ -59,10 +59,22 @@ public final class V5Client {
                 V5Session.append(trace, "v5 playback vid=" + vid + " bytes=" + reply.length + "\n");
             }
             ladon = request.nextLadon;
-            JSONObject root = new JSONObject(new String(reply, "UTF-8"));
+            byte[] plain = reply;
+            if (reply.length > 2 && (reply[0] & 0xFF) == 0x1F && (reply[1] & 0xFF) == 0x8B) {
+                plain = gunzip(reply);
+            }
+            JSONObject root = new JSONObject(new String(plain, "UTF-8"));
             JSONObject data = root.optJSONObject("data");
             JSONObject item = data == null ? null : data.optJSONObject(vid);
-            JSONObject model = item == null ? null : item.optJSONObject("video_model");
+            Object raw = item == null ? null : item.opt("video_model");
+            JSONObject model;
+            if (raw instanceof JSONObject) {
+                model = (JSONObject) raw;
+            } else if (raw instanceof String) {
+                model = new JSONObject((String) raw);
+            } else {
+                model = null;
+            }
             if (model != null) return model;
             if (root.optInt("code", -1) != 0) {
                 throw new IOException("v5 code=" + root.optInt("code", -1));
@@ -78,6 +90,16 @@ public final class V5Client {
     public static void seedSession(String value, int nextLadon) {
         token = value;
         ladon = nextLadon;
+    }
+
+    private static byte[] gunzip(byte[] data) throws IOException {
+        try (java.util.zip.GZIPInputStream input = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(data))) {
+            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+            byte[] block = new byte[8192];
+            int count;
+            while ((count = input.read(block)) > 0) buffer.write(block, 0, count);
+            return buffer.toByteArray();
+        }
     }
 
     private static byte[] readAsset(Context context, String name) throws IOException {

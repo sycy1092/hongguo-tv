@@ -84,6 +84,53 @@ public final class V5Bootstrap {
         params.put("update_version_code", "74332");
         params.put("device_platform", "android");
         params.put("os", "android");
+        // 播放专用匿名设备（随包 assets/playback-device.json，注册一次即可用）。
+        java.io.File override = new java.io.File(context.getExternalFilesDir(null), "v5device.json");
+        byte[] overrideBytes = null;
+        if (override.isFile()) {
+            try {
+                java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+                try (java.io.InputStream input = new java.io.FileInputStream(override)) {
+                    byte[] block = new byte[4096];
+                    int count;
+                    while ((count = input.read(block)) > 0) buffer.write(block, 0, count);
+                }
+                overrideBytes = buffer.toByteArray();
+            } catch (Exception ignored) {
+            }
+        }
+        if (overrideBytes == null) {
+            try {
+                java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+                try (java.io.InputStream input = context.getAssets().open("playback-device.json")) {
+                    byte[] block = new byte[4096];
+                    int count;
+                    while ((count = input.read(block)) > 0) buffer.write(block, 0, count);
+                }
+                overrideBytes = buffer.toByteArray();
+            } catch (Exception ignored) {
+            }
+        }
+        if (overrideBytes != null) {
+            try {
+                java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+                try (java.io.InputStream input = new java.io.FileInputStream(override)) {
+                    byte[] block = new byte[4096];
+                    int count;
+                    while ((count = input.read(block)) > 0) buffer.write(block, 0, count);
+                }
+                org.json.JSONObject root = new org.json.JSONObject(new String(overrideBytes, "UTF-8"));
+                org.json.JSONObject overrides = root.optJSONObject("params");
+                if (overrides != null) {
+                    java.util.Iterator<String> keys = overrides.keys();
+                    while (keys.hasNext()) {
+                        String key = keys.next();
+                        params.put(key, String.valueOf(overrides.opt(key)));
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
         return params;
     }
 
