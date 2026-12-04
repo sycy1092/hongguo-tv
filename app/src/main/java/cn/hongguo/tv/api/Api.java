@@ -209,6 +209,11 @@ public final class Api {
 
     private JSONObject get(String path, Map<String, String> extra) throws IOException {
         Http.Response r = Http.get(url(path, extra), headers(false), signerAdapter);
+        if (r.code == 200 && (r.body == null || r.body.isEmpty())) {
+            // 200 + 空包：上游用这个方式表达"这次请求不算数"（风控/会话与设备不匹配）。
+            throw new IOException("上游返回空响应（HTTP 200）：多半是登录态和本机设备对不上，"
+                    + "去「我的」重新扫码登录一次再试");
+        }
         if (!r.ok()) {
             throw new IOException("接口无响应（HTTP " + r.code + "）");
         }
@@ -233,6 +238,10 @@ public final class Api {
             } catch (org.json.JSONException error) { throw new IOException("请求格式异常"); }
         }
         Http.Response r = Http.post(url(path, null), requestHeaders, bytes, signerAdapter);
+        if (r.code == 200 && (r.body == null || r.body.isEmpty())) {
+            throw new IOException("上游返回空响应（HTTP 200）：多半是登录态和本机设备对不上，"
+                    + "去「我的」重新扫码登录一次再试");
+        }
         if (!r.ok()) {
             throw new IOException("接口无响应（HTTP " + r.code + "）");
         }
