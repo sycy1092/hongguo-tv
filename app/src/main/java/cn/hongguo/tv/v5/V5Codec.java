@@ -448,7 +448,7 @@ public final class V5Codec {
         return slice(data, 0, data.length - padding);
     }
 
-    private static byte[] rc4(byte[] key, byte[] data) {
+    public static byte[] rc4(byte[] key, byte[] data) {
         int[] s = new int[256];
         for (int i = 0; i < 256; i++) s[i] = i;
         int j = 0;
