@@ -208,6 +208,25 @@ public final class Api {
     }
 
     /** 把每次请求的结果追加到外部 files/net.log，排查「200 空包」时不用连 logcat。 */
+    /** 临时诊断：把剧集列表里的第一个 vid 写到外部文件，方便在电脑上用 v5 探针复现。 */
+    private void recordFirstVid(String seriesId, JSONObject raw) {
+        try {
+            JSONObject data = raw == null ? null : raw.optJSONObject("data");
+            JSONObject entry = data == null ? null : data.optJSONObject(seriesId);
+            JSONObject video = entry == null ? null : entry.optJSONObject("video_data");
+            org.json.JSONArray list = video == null ? null : video.optJSONArray("video_list");
+            if (list == null || list.length() == 0) return;
+            org.json.JSONObject first = list.optJSONObject(0);
+            String vid = first == null ? "" : first.optString("vid", "");
+            if (vid.isEmpty()) return;
+            java.io.File dir = context.getExternalFilesDir(null);
+            if (dir == null) dir = context.getFilesDir();
+            java.io.FileWriter w = new java.io.FileWriter(new java.io.File(dir, "vid.txt"), false);
+            w.write(seriesId + " " + vid + "\\n");
+            w.close();
+        } catch (Exception ignored) { }
+    }
+
     private void trace(String method, String path, int code, int bytes) {
         try {
             java.io.File dir = context.getExternalFilesDir(null);
@@ -816,7 +835,9 @@ public final class Api {
      * （后者 404）。biz_param 的字段与桌面端一致，少一个都可能拿不到 video_list。
      */
     public JSONObject episodes(String seriesId) throws IOException {
-        return post("/novel/player/multi_video_detail/v1/", episodesBody(seriesId));
+        JSONObject raw = post("/novel/player/multi_video_detail/v1/", episodesBody(seriesId));
+        recordFirstVid(seriesId, raw);
+        return raw;
     }
 
     /**
