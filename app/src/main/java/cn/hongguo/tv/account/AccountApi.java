@@ -46,8 +46,6 @@ public final class AccountApi {
             "com.phoenix.read/73932 (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; "
                     + "Build/V417IR;tt-ok/3.12.13.20)";
 
-    /** 发码场景类型（抓包值）。 */
-    private static final String SMS_TYPE = "24";
 
     private final Context context;
     private final RequestSigner signer;
@@ -73,115 +71,6 @@ public final class AccountApi {
         this.cdid = dev[2];
         this.normalSessionId = dev[3];
         this.coldStartSessionId = dev[4];
-    }
-
-    // --------------------------------------------------------------- 登录
-
-    /**
-     * 发送登录验证码。
-     *
-     * @return 成功时 hasTicket=true（服务端有时会给 mobile_ticket）
-     */
-    public JSONObject sendCode(String mobile) throws IOException {
-        Map<String, String> form = passportForm();
-        form.put("mobile", xorHex(normalizeMobile(mobile)));
-        form.put("type", xorHex(SMS_TYPE));
-        form.put("unbind_exist", xorHex("1"));
-        form.put("auto_read", "0");
-        JSONObject reply = passportPost("/passport/mobile/send_code/v1/", form, "").body;
-        logPassport("send_code", reply);
-        return reply;
-    }
-
-    /**
-     * 请求验证码登录。页面核对当前输入和会话后才提交返回的登录态。
-     *
-     * @param mobileTicket sendCode 返回的 mobile_ticket，没有就传空
-     */
-    public SmsReply smsLogin(String mobile, String code, String mobileTicket)
-            throws IOException {
-        Map<String, String> form = passportForm();
-        form.put("mobile", xorHex(normalizeMobile(mobile)));
-        form.put("code", xorHex(code));
-        if (mobileTicket != null && !mobileTicket.isEmpty()) {
-            form.put("mobile_ticket", mobileTicket);
-        }
-        PassportReply response = passportPost("/passport/mobile/sms_login/", form, "");
-        JSONObject j = response.body;
-        logPassport("sms_login", j);
-        if (!ok(j)) {
-            // 2046 类风控拦截：data 里带 biz_params，把 biz_params 合并进同一条
-            // sms_login 请求再发一次就放行（桌面端反编译确认的机制，verify_ticket 没用）。
-            PassportReply replay = replayWithBizParams(mobile, code, j, response.cookies);
-            if (replay != null) {
-                logPassport("sms_login_replay", replay.body);
-                if (ok(replay.body)) {
-                    response = replay;
-                    j = replay.body;
-                }
-            }
-        }
-        if (!ok(j)) return new SmsReply(j, null);
-        String cookie = response.cookies;
-        String token = extractToken(j);
-        String uid = "";
-        String name = "";
-        JSONObject data = j.optJSONObject("data");
-        if (data != null) {
-            uid = data.optString("uid", "");
-            name = data.optString("screen_name", data.optString("user_name", ""));
-            if (name.isEmpty()) {
-                JSONObject user = data.optJSONObject("user_info");
-                if (user != null) {
-                    name = user.optString("screen_name", "");
-                    if (uid.isEmpty()) {
-                        uid = user.optString("uid", "");
-                    }
-                }
-            }
-        }
-        if (cookie.isEmpty() && token.isEmpty()) throw new IOException("登录服务没有返回可用会话");
-        return new SmsReply(j, Account.candidate(cookie, token, uid, name, mobile));
-    }
-
-    /**
-     * 风控拦截后的补登录：把响应里的 biz_params 合并进同一条 sms_login 请求重发。
-     *
-     * sms_code_key 需要再 XOR 一次（和 mobile/code 同一套编码），其余字段原样带上；
-     * 带上次响应给的 cookie，服务端才认这条重放。拿不到 biz_params 就返回 null。
-     */
-    private PassportReply replayWithBizParams(String mobile, String code, JSONObject failed, String cookies) {
-        JSONObject data = failed == null ? null : failed.optJSONObject("data");
-        JSONObject biz = data == null ? null : data.optJSONObject("biz_params");
-        if (biz == null || biz.length() == 0) return null;
-        Map<String, String> form = passportForm();
-        form.put("mobile", xorHex(normalizeMobile(mobile)));
-        form.put("code", xorHex(code));
-        java.util.Iterator<String> keys = biz.keys();
-        while (keys.hasNext()) {
-            String key = keys.next();
-            String value = biz.optString(key, "");
-            form.put(key, "sms_code_key".equals(key) ? xorHex(value) : value);
-        }
-        try {
-            return passportPost("/passport/mobile/sms_login/", form, cookies == null ? "" : cookies);
-        } catch (Exception error) {
-            return null;
-        }
-    }
-
-    public final class SmsReply {
-        public final JSONObject body;
-        private final Account candidate;
-
-        private SmsReply(JSONObject body, Account candidate) {
-            this.body = body;
-            this.candidate = candidate;
-        }
-
-        public boolean commit(String originIdentity) {
-            return candidate != null && Account.commitSms(context, candidate, originIdentity);
-        }
     }
 
     /**
@@ -465,25 +354,6 @@ public final class AccountApi {
         PassportReply(JSONObject body, String cookies) { this.body = body; this.cookies = cookies; }
     }
 
-    /** 仅在调试包把护照响应落到文件，方便排查「为了安全」这类服务端拒绝。 */
-    private void logPassport(String stage, JSONObject body) {
-        if (!cn.hongguo.tv.BuildConfig.DEBUG || body == null) return;
-        try {
-            JSONObject data = body.optJSONObject("data");
-            StringBuilder keys = new StringBuilder();
-            if (data != null) {
-                java.util.Iterator<String> it = data.keys();
-                while (it.hasNext()) keys.append(it.next()).append(",");
-            }
-            java.io.FileWriter w = new java.io.FileWriter(new java.io.File(context.getFilesDir(), "passport.log"), true);
-            w.write(stage + " code=" + body.optInt("code", -1)
-                    + " message=" + body.optString("message", "")
-                    + " desc=" + (data == null ? "" : data.optString("description", ""))
-                    + " keys=" + keys + "\n");
-            w.close();
-        } catch (Exception ignored) { }
-    }
-
     private Map<String, String> passportForm() {
         Map<String, String> f = new LinkedHashMap<>();
         // 这些是与真机逐项对齐后确认「必须带」的字段。
@@ -608,7 +478,7 @@ public final class AccountApi {
         // 签名只用本机 so：曾经误判「本机 so 签的头被护照服务端拒绝」，
         // 于是加过远程签名服务兜底；后来定位到真因是设备身份三个字段的
         // 值互相错位（见构造函数注释）。修好后本机 so 完全能通过护照校验
-        // （实测 2026-11-04 真机：send_code 返回 200 + mobile_ticket）。
+        // （实测 2026-11-04 真机：发码接口 返回 200 + mobile_ticket）。
         // 远程路径已移除 —— TV 端必须独立可用。
         h.putAll(signer.sign(url, h, sb.toString().getBytes("UTF-8")));
         // 护照请求不带这几个（真机没有）。签名器会补上，必须在签名后删。

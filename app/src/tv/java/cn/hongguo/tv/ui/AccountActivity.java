@@ -220,16 +220,15 @@ public class AccountActivity extends TvActivity {
     private void buildLoginOptions(LinearLayout root) {
         loginModes = TvUi.row(this);
         loginModes.setTag("account-login-modes");
-        smsModeBtn = TvUi.tab(this, "验证码登录", true, () -> selectLoginMode(false));
+        // 短信验证码登录已下线（上游对这个客户端一律拒绝），页面只保留扫码。
+        qrMode = true;
+        // 表单还在（藏着），焦点链要靠它兜住，所以造一个不挂到布局上的占位按钮。
+        smsModeBtn = TvUi.tab(this, "验证码登录", false, () -> { });
         smsModeBtn.setTag("account-mode-sms");
-        qrModeBtn = TvUi.tab(this, "扫码登录", false, () -> selectLoginMode(true));
+        qrModeBtn = TvUi.tab(this, "扫码登录", true, () -> selectLoginMode(true));
         qrModeBtn.setTag("account-mode-qr");
-        smsModeBtn.setBackground(loginModeBackground());
         qrModeBtn.setBackground(loginModeBackground());
-        loginModes.addView(smsModeBtn, new LinearLayout.LayoutParams(dp(160), dp(compactLogin ? 38 : 42)));
-        LinearLayout.LayoutParams tab = new LinearLayout.LayoutParams(dp(160), dp(compactLogin ? 38 : 42));
-        tab.setMargins(dp(12), 0, 0, 0);
-        loginModes.addView(qrModeBtn, tab);
+        loginModes.addView(qrModeBtn, new LinearLayout.LayoutParams(dp(160), dp(compactLogin ? 38 : 42)));
         LinearLayout.LayoutParams modes = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         modes.setMargins(0, dp(compactLogin ? 2 : 4), 0, dp(compactLogin ? 8 : 10));
@@ -288,7 +287,7 @@ public class AccountActivity extends TvActivity {
         description.addView(actions);
         content.addView(description, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         qrPanel.addView(content);
-        TextView hint = TvUi.text(this, "登录后同步手机收藏与观看进度，也可以切换到验证码登录。", 12, TvUi.DIM);
+        TextView hint = TvUi.text(this, "登录后同步手机收藏与观看进度。", 12, TvUi.DIM);
         hint.setPadding(0, dp(16), 0, 0);
         qrPanel.addView(hint);
         root.addView(qrPanel);
@@ -296,12 +295,15 @@ public class AccountActivity extends TvActivity {
 
     private void selectLoginMode(boolean scan) {
         if (Account.load(this).loggedIn()) return;
+        if (!scan) {
+            // 短信验证码登录已下线：不再切到表单，给一句说明即可。
+            setStatus("短信验证码登录已下线，请用扫码登录。");
+            return;
+        }
         if (qrMode != scan) invalidateSmsAttempt();
         qrMode = scan;
         clearKeypad();
         if (!scan) stopQrLogin();
-        smsModeBtn.setSelected(!scan);
-        smsModeBtn.setTextColor(!scan ? TvUi.ACCENT : TvUi.DIM);
         qrModeBtn.setSelected(scan);
         qrModeBtn.setTextColor(scan ? TvUi.ACCENT : TvUi.DIM);
         loginForm.setVisibility(scan ? View.GONE : View.VISIBLE);
@@ -1110,59 +1112,10 @@ public class AccountActivity extends TvActivity {
     // --------------------------------------------------------------- 登录
 
     private void doSendCode() {
-        if (qrMode || !foreground || !loginForm.isShown() || smsBusy || !sendCodeBtn.isEnabled()) return;
-        String mobile = mobileInput.getText().toString().trim();
-        if (!mobile.matches("1\\d{10}")) {
-            setStatus("请输入正确的手机号");
-            return;
-        }
-        final long request = smsAttempt.begin();
-        final String identity = Account.load(this).sessionIdentity();
-        smsBusy = true;
-        refreshSmsButtons();
-        setStatus("正在发送验证码…");
-        new Thread(() -> {
-            try {
-                JSONObject j = account.sendCode(mobile);
-                JSONObject data = j.optJSONObject("data");
-                String ticket = data == null ? "" : data.optString("mobile_ticket", "");
-                // 护照信封是 {"message":"success","data":{...}}，
-                // 失败时 data 里才有 error_code/description。
-                // 直接读顶层 description 会拿到空串、再退回 message
-                // 拿到字面量 "error"（实测就是这个显示）。
-                int errCode = data == null ? j.optInt("code", -1) : data.optInt("error_code", j.optInt("code", 0));
-                String shown;
-                if (errCode != 0) {
-                    shown = smsSendErrorMessage(data, errCode);
-                } else {
-                    shown = "验证码已发送";
-                    if (data != null && data.optInt("retry_time", 0) > 0) {
-                        shown += "，请留意短信";
-                    }
-                }
-                final String msg = shown;
-                final boolean sent = errCode == 0;
-                runOnUiThread(() -> {
-                    if (!smsAttemptCurrent(request, mobile, identity)) return;
-                    smsBusy = false;
-                    setStatus(msg);
-                    if (sent) {
-                        smsAttempt.acceptTicket(ticket);
-                        smsCooldownUntil = android.os.SystemClock.elapsedRealtime() + 60_000L;
-                        codeInput.requestFocus();
-                    }
-                    refreshSmsButtons();
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> {
-                    if (!smsAttemptCurrent(request, mobile, identity)) return;
-                    smsBusy = false;
-                    setStatus("暂时无法发送验证码，请稍后重试。");
-                    refreshSmsButtons();
-                });
-            }
-        }, "send-code").start();
+        // 短信验证码登录已下线：发码接口和验证码登录接口都已从 AccountApi 删除。
+        setStatus("短信验证码登录已下线，请用扫码登录。");
     }
+
 
     static String smsSendErrorMessage(JSONObject data, int errCode) {
         String shown = data == null ? "" : data.optString("description", "");
@@ -1199,74 +1152,10 @@ public class AccountActivity extends TvActivity {
     }
 
     private void doLogin() {
-        if (qrMode || !foreground || !loginForm.isShown() || smsBusy) return;
-        String mobile = mobileInput.getText().toString().trim();
-        String code = codeInput.getText().toString().trim();
-        if (!mobile.matches("1\\d{10}")) {
-            setStatus("请输入正确的手机号");
-            return;
-        }
-        if (!code.matches("\\d{4,8}")) {
-            setStatus("请输入验证码");
-            return;
-        }
-        final long request = smsAttempt.begin();
-        final String identity = Account.load(this).sessionIdentity();
-        final String ticket = smsAttempt.ticket();
-        smsBusy = true;
-        refreshSmsButtons();
-        setStatus("登录中…");
-        new Thread(() -> {
-            try {
-                AccountApi.SmsReply reply = account.smsLogin(mobile, code, ticket);
-                JSONObject j = reply.body;
-                boolean ok = j.optInt("code", -1) == 0
-                        || "success".equalsIgnoreCase(j.optString("message", ""));
-                JSONObject data = j.optJSONObject("data");
-                if (data != null && data.optInt("error_code", 0) != 0) {
-                    ok = false;
-                }
-                if (ok) {
-                    runOnUiThread(() -> {
-                        if (!smsAttemptCurrent(request, mobile, identity)) return;
-                        smsBusy = false;
-                        refreshSmsButtons();
-                        if (!reply.commit(identity)) {
-                            setStatus("验证码登录未完成，请重新尝试。");
-                            return;
-                        }
-                        setStatus("登录成功");
-                        refresh();
-                        library.sync(true);
-                    });
-                } else {
-                    JSONObject data2 = j.optJSONObject("data");
-                    int err = data2 == null ? 0 : data2.optInt("error_code", 0);
-                    String why = data2 == null ? "" : data2.optString("description", "");
-                    if (err == 7) {
-                        why = "本机组件未通过服务端校验，登录被拒。"
-                                + "请先升级到最新版本。";
-                    } else if (why.isEmpty()) {
-                        why = j.optString("message", "登录失败");
-                    }
-                    final String msg = why;
-                    runOnUiThread(() -> {
-                        if (!smsAttemptCurrent(request, mobile, identity)) return;
-                        smsBusy = false;
-                        setStatus(msg);
-                        refreshSmsButtons();
-                    });
-                }
-            } catch (Exception e) {
-                runOnUiThread(() -> {
-                    if (!smsAttemptCurrent(request, mobile, identity)) return;
-                    smsBusy = false;
-                    setStatus("暂时无法登录，请重新尝试。");
-                    refreshSmsButtons();
-                });
-            }
-        }, "sms-login").start();
+        // 短信验证码登录已下线：不再提交登录请求。
+        setStatus("短信验证码登录已下线，请用扫码登录。");
     }
+
 
     private void doLogout() {
         stopQrLogin();
