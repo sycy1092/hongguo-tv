@@ -52,7 +52,6 @@ public class DiscoverActivity extends Activity {
         // 临时：v5 移植探针，只在 debug 构建里响应。
         if (cn.hongguo.tv.BuildConfig.DEBUG && getIntent() != null) {
             if ("1".equals(getIntent().getStringExtra("v5Spike"))) runDigestSpike();
-            if ("1".equals(getIntent().getStringExtra("v5Host"))) runV5HostProbe();
         }
         // 调试/验收用：adb 拉起时可以把登录码直接带进来（只在 debug 构建生效）。
         if (cn.hongguo.tv.BuildConfig.DEBUG) {
@@ -130,21 +129,6 @@ public class DiscoverActivity extends Activity {
     }
 
     /** 临时：v5 主机直连探针。 */
-    private void runV5HostProbe() {
-        java.io.File dir = getExternalFilesDir(null);
-        if (dir == null) dir = getFilesDir();
-        final java.io.File out = new java.io.File(dir, "v5host.txt");
-        try {
-            java.io.FileWriter clear = new java.io.FileWriter(out, false);
-            clear.write("");
-            clear.close();
-        } catch (Exception ignored) {
-        }
-        final android.content.Context self = this;
-        final String vid = getIntent() == null ? "" : String.valueOf(getIntent().getStringExtra("v5Vid"));
-        Thread worker = new Thread(null, () -> V5DigestSpike.probeV5Host(self, vid, out), "v5-host", 8L * 1024 * 1024);
-        worker.start();
-    }
 
     /** 临时探针入口：后台线程跑，避免卡主线程。 */
     private void runDigestSpike() {
