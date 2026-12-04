@@ -1058,43 +1058,74 @@ public final class Api {
      * 换成已注册身份后立刻回 5 档（360p~1080p，全 bytevc1）。
      */
     public JSONObject videoModel(String vid) throws IOException {
-        // Contract 1: legacy player-bucket route.
-        JSONObject modern = multiVideoModel(vid);
-        int code = modern.optInt("code", 0);
-        if (code==401||code==403||code==8||code==1001) throw new IOException("手机登录态已失效，请重新登录后播放");
-        if (code==110001||code==100001||code==100002) throw new IOException("手机播放暂时受限，请稍后重试");
-        if (findVideoModel(modern, vid) != null) return modern;
-        // Contract 2: the plain /novel/player/multi_video_model/v1/ route the
-        // desktop client uses. The player-bucket route can return 200+0 bytes
-        // while this one still serves the real model.
+        // 旧路由（三条）都可能直接抛「空响应」，逐条兜住后交给 v5。
+        JSONObject modern = null;
+        try {
+            modern = multiVideoModel(vid);
+        } catch (IOException ignored) {
+        }
+        if (modern != null) {
+            int code = modern.optInt("code", 0);
+            if (code==401||code==403||code==8||code==1001) throw new IOException("手机登录态已失效，请重新登录后播放");
+            if (code==110001||code==100001||code==100002) throw new IOException("手机播放暂时受限，请稍后重试");
+            if (findVideoModel(modern, vid) != null) return modern;
+        }
         JSONObject plain = plainMultiVideoModel(vid);
-        int plainCode = plain.optInt("code", 0);
-        if (plainCode==401||plainCode==403||plainCode==8||plainCode==1001) throw new IOException("手机登录态已失效，请重新登录后播放");
-        if (findVideoModel(plain, vid) != null) return plain;
+        if (plain != null) {
+            int plainCode = plain.optInt("code", 0);
+            if (plainCode==401||plainCode==403||plainCode==8||plainCode==1001) throw new IOException("手机登录态已失效，请重新登录后播放");
+            if (findVideoModel(plain, vid) != null) return plain;
+        }
+        JSONObject j = null;
         Map<String, String> q = new LinkedHashMap<>();
         q.put("video_id", vid);
         q.put("need_all_video_definition", "1");
-        JSONObject j;
+        for (int attempt = 0; attempt < 2 && j == null; attempt++) {
+            try {
+                j = get("/reading/bookapi/video_tab/video_model/v1/", q);
+            } catch (IOException ignored) {
+            }
+        }
+        if (j != null && trackCount(j) >= 2) return j;
+        // 上游现在只给走 SDK v5（X-Medusa）会话的客户端发播放地址。
+        return v5VideoModel(vid);
+    }
+    /** 旧路由全空时的最后一条路：SDK v5 取流。 */
+    private JSONObject v5VideoModel(String vid) throws IOException {
+        java.io.File trace = null;
         try {
-            j = get("/reading/bookapi/video_tab/video_model/v1/", q);
-        } catch (IOException empty) {
-            // 桌面端 1.5.8 同款契约：空体或格式异常时再给一次机会，
-            // 偶发 0 字节响应重试即可恢复。
-            j = get("/reading/bookapi/video_tab/video_model/v1/", q);
+            java.io.File dir = context.getExternalFilesDir(null);
+            if (dir != null) trace = new java.io.File(dir, "v5.log");
+        } catch (Exception ignored) {
         }
-        if (j == null || j.optInt("code", -1) != 0) {
-            // 单档 GET 路由本次不可用（空体/业务失败），继续走批量接口兜底。
-            Log.w(TAG, "videoModel " + vid + " 单档接口不可用，回退批量接口");
+        JSONObject model;
+        try {
+            model = cn.hongguo.tv.v5.V5Client.videoModel(context, vid, trace);
+        } catch (IOException error) {
+            trace(trace, "v5 failed " + error.getMessage());
+            throw new IOException("取流失败：" + error.getMessage());
         }
-        Log.d(TAG, "videoModel " + vid + " code=" + j.optInt("code")
-                + " tracks=" + trackCount(j));
-        if (trackCount(j) >= 2) {
-            return j;
+        trace(trace, "v5 ok vid=" + vid);
+        JSONObject item = new JSONObject();
+        JSONObject data = new JSONObject();
+        JSONObject wrapper = new JSONObject();
+        try {
+            item.put("video_model", model);
+            data.put(vid, item);
+            wrapper.put("code", 0);
+            wrapper.put("data", data);
+        } catch (org.json.JSONException error) {
+            throw new IOException("v5 响应格式异常");
         }
-        // 只回一档时试批量接口：它对 need_all_video_definition 的处理路径不同，
-        // 单档接口被降级时批量接口有时仍给全档位。
-        JSONObject alt = multiVideoModel(vid);
-        return trackCount(alt) > trackCount(j) ? alt : j;
+        return wrapper;
+    }
+
+    private void trace(java.io.File file, String line) {
+        if (file == null) return;
+        try (java.io.FileWriter writer = new java.io.FileWriter(file, true)) {
+            writer.write(System.currentTimeMillis() + " " + line + "\n");
+        } catch (Exception ignored) {
+        }
     }
 
     /** 批量取流接口。biz_param 的字段与桌面端一致，少一个都可能只回单档。 */

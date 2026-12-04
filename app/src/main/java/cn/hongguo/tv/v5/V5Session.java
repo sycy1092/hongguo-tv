@@ -105,7 +105,7 @@ public final class V5Session {
         }
     }
 
-    private static byte[] post(V5Bootstrap.Request request) throws IOException {
+    public static byte[] post(V5Bootstrap.Request request) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(request.url).openConnection();
         try {
             connection.setRequestMethod("POST");

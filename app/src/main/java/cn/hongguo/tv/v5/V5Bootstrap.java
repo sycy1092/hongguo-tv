@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * v5 bootstrap 报文：设备 profile、device_payload、environment、SDI 消息与请求头。
+ * v5 请求组装：设备 profile、SDI/取流报文、统一签名与请求头。
  *
  * 对应桌面端 phone_sdk_bootstrap_v5（prepare_bootstrap / sign_prepared_v5）与
  * phone_account_medusa.device_proof。设备身份用 App 自己的 device_id/iid/cdid，
@@ -27,8 +27,6 @@ public final class V5Bootstrap {
     public static final String PATH = "/sdi/get_token";
     static final String SDK_VERSION = "v04.10.03-ml-android";
     static final long SDK_CODE = 0x040A0300L;
-    /** SDK 镜像里读出来的 8 字节不可用标记（readSdkImage().unavailable）。 */
-    static final String UNAVAILABLE = "!notset!";
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -50,15 +48,14 @@ public final class V5Bootstrap {
     /** 设备 profile：优先用 App 已注册的身份，机型字段取真实设备。 */
     public static Map<String, String> deviceParams(Context context) {
         Map<String, String> params = new LinkedHashMap<>();
-        SharedPreferences prefs = context.getSharedPreferences("hg_device", Context.MODE_PRIVATE);
-        String deviceId = prefs.getString("device_id", "");
-        String iid = prefs.getString("iid", "");
-        String cdid = prefs.getString("cdid", "");
+        String deviceId = "";
+        String iid = "";
+        String cdid = "";
         String[] identity = cn.hongguo.tv.account.DeviceIdentity.load(context);
         if (identity != null) {
-            if (deviceId.isEmpty()) deviceId = identity[0];
-            if (iid.isEmpty()) iid = identity[1];
-            if (cdid.isEmpty()) cdid = identity[2];
+            deviceId = identity[0];
+            iid = identity[1];
+            cdid = identity[2];
         }
         DisplayMetrics metrics = metrics(context);
         params.put("aid", "8662");
@@ -73,8 +70,13 @@ public final class V5Bootstrap {
         params.put("dpi", String.valueOf(metrics.densityDpi));
         params.put("rom_version", safe(Build.DISPLAY, "unknown"));
         params.put("channel", "");
-        params.put("app_name", "com.phoenix.read");
+        params.put("app_name", "novelread");
         params.put("language", "zh");
+        params.put("ssmix", "a");
+        params.put("ac", "wifi");
+        params.put("pv_player", "");
+        params.put("compliance_status", "");
+        params.put("klink_egdi", "");
         params.put("host_abi", Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "arm64-v8a");
         params.put("version_name", "7.4.3.32");
         params.put("version_code", "74332");
@@ -98,26 +100,39 @@ public final class V5Bootstrap {
         return value == null || value.isEmpty() ? fallback : value;
     }
 
-    /** 拼 URL query（桌面端 urlencode，quote safe='*'）。 */
-    static byte[] query(Map<String, String> params, long milliseconds) {
-        List<Map.Entry<String, String>> fields = new ArrayList<>();
-        fields.add(entry("lc_id", "646637794"));
-        fields.add(entry("platform", "android"));
-        fields.add(entry("device_platform", "android"));
-        fields.add(entry("sdk_ver", SDK_VERSION));
-        fields.add(entry("sdk_ver_code", String.valueOf(SDK_CODE)));
-        fields.add(entry("app_ver", params.get("version_name")));
-        fields.add(entry("version_code", params.get("version_code")));
-        fields.add(entry("aid", params.get("aid")));
-        fields.add(entry("sdkid", ""));
-        fields.add(entry("subaid", ""));
-        fields.add(entry("iid", params.get("iid")));
-        fields.add(entry("did", params.get("device_id")));
-        fields.add(entry("bd_did", ""));
-        fields.add(entry("client_type", "inhouse"));
-        fields.add(entry("region_type", "ml"));
-        fields.add(entry("mode", "2"));
-        fields.add(entry("full_update_version_code", params.get("update_version_code")));
+    // -------------------------------------------------------------- bootstrap
+
+    public static Request build(Context context, Map<String, String> params, byte[] signingKey,
+                                byte[] exchangeKey, V5Codec.ImageParts image, String token,
+                                int previousLadon, long milliseconds, V5Sign.Core core) throws Exception {
+        byte[] query = bootstrapQuery(params, milliseconds);
+        byte[] plaintext = devicePayload(params, image.unavailable, token);
+        byte[] body = V5Codec.exchangeRequest(plaintext, milliseconds, exchangeKey,
+                image.exchangeInnerKey, randomBytes(4), RANDOM.nextInt(256));
+        byte[] prefix = new byte[]{2, 0, 0, 0, 0, 0, 0, 0};
+        return sign(ORIGIN, PATH, params, query, body, prefix, token, previousLadon,
+                milliseconds, signingKey, image, core);
+    }
+
+    static byte[] bootstrapQuery(Map<String, String> params, long milliseconds) {
+        List<String[]> fields = new ArrayList<>();
+        fields.add(new String[]{"lc_id", "646637794"});
+        fields.add(new String[]{"platform", "android"});
+        fields.add(new String[]{"device_platform", "android"});
+        fields.add(new String[]{"sdk_ver", SDK_VERSION});
+        fields.add(new String[]{"sdk_ver_code", String.valueOf(SDK_CODE)});
+        fields.add(new String[]{"app_ver", value(params, "version_name")});
+        fields.add(new String[]{"version_code", value(params, "version_code")});
+        fields.add(new String[]{"aid", value(params, "aid")});
+        fields.add(new String[]{"sdkid", ""});
+        fields.add(new String[]{"subaid", ""});
+        fields.add(new String[]{"iid", value(params, "iid")});
+        fields.add(new String[]{"did", value(params, "device_id")});
+        fields.add(new String[]{"bd_did", ""});
+        fields.add(new String[]{"client_type", "inhouse"});
+        fields.add(new String[]{"region_type", "ml"});
+        fields.add(new String[]{"mode", "2"});
+        fields.add(new String[]{"full_update_version_code", value(params, "update_version_code")});
         for (String key : new String[]{"os", "ssmix", "_rticket", "cdid", "channel", "app_name",
                 "version_name", "manifest_version_code", "update_version_code", "resolution",
                 "dpi", "device_type", "device_brand", "language", "os_api", "os_version", "ac",
@@ -126,12 +141,12 @@ public final class V5Bootstrap {
                 "rom_version", "device_id", "klink_egdi"}) {
             String value = "_rticket".equals(key) ? String.valueOf(milliseconds)
                     : ("need_personal_recommend".equals(key) ? "1" : value(params, key));
-            fields.add(entry(key, value));
+            fields.add(new String[]{key, value});
         }
         StringBuilder query = new StringBuilder();
-        for (Map.Entry<String, String> field : fields) {
+        for (String[] field : fields) {
             if (query.length() > 0) query.append('&');
-            query.append(percent(field.getKey())).append('=').append(percent(field.getValue()));
+            query.append(percent(field[0])).append('=').append(percent(field[1]));
         }
         return query.toString().getBytes(StandardCharsets.US_ASCII);
     }
@@ -141,11 +156,7 @@ public final class V5Bootstrap {
         return found == null ? "" : found;
     }
 
-    private static Map.Entry<String, String> entry(String key, String value) {
-        return new java.util.AbstractMap.SimpleEntry<>(key, value == null ? "" : value);
-    }
-
-    private static String percent(String value) {
+    static String percent(String value) {
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         StringBuilder out = new StringBuilder();
         for (byte b : bytes) {
@@ -160,24 +171,21 @@ public final class V5Bootstrap {
         return out.toString();
     }
 
-    public static Request build(Context context, Map<String, String> params, byte[] signingKey,
-                                byte[] exchangeKey, V5Codec.ImageParts image, String token,
-                                int previousLadon, long milliseconds,
-                                V5Sign.Core core) throws Exception {
+    /** 统一签名：proof → message → medusa → 头。 */
+    static Request sign(String origin, String path, Map<String, String> params, byte[] query,
+                        byte[] body, byte[] prefix, String token, int previousLadon, long milliseconds,
+                        byte[] signingKey, V5Codec.ImageParts image, V5Sign.Core core) throws Exception {
         int seconds = (int) (milliseconds / 1000);
-        byte[] query = query(params, milliseconds);
-        byte[] plaintext = devicePayload(params, image.unavailable, token);
-        byte[] body = V5Codec.exchangeRequest(plaintext, milliseconds, exchangeKey,
-                image.exchangeInnerKey, randomBytes(4), RANDOM.nextInt(256));
         byte[] proof = V5Sign.digestV5(query, body, seconds, core);
-        byte[] prefix = new byte[]{2, 0, 0, 0, 0, 0, 0, 0};
         byte[] message = message(params, image, query, proof, seconds, milliseconds, token, prefix);
-        byte[] envelope = envelope(message, V5Sign.sm3(query), proof, seconds, params, image,
-                signingKey, prefix);
-        int nextLadon = V5Ladon.advanceLadon(previousLadon, (RANDOM.nextLong() & ~15L), seconds);
-        Map<String, String> headers = headers(params, query, body, seconds, envelope, nextLadon, core);
-        return new Request(ORIGIN + PATH + "?" + new String(query, StandardCharsets.US_ASCII),
-                headers, body, nextLadon);
+        int keyNonce = RANDOM.nextInt();
+        int frameNonce = RANDOM.nextInt();
+        String envelope = V5Cipher.envelopeV5(message, V5Sign.sm3(query), proof, seconds,
+                keyNonce, frameNonce, signingKey, image.frame, prefix, image.substitutions);
+        int nextLadon = V5Ladon.advanceLadon(previousLadon, RANDOM.nextLong() & ~15L, seconds);
+        Map<String, String> headers = headers(params, query, body, seconds, envelope, nextLadon, prefix);
+        String url = origin + path + "?" + new String(query, StandardCharsets.US_ASCII);
+        return new Request(url, headers, body, nextLadon);
     }
 
     // -------------------------------------------------------------- 报文
@@ -283,7 +291,7 @@ public final class V5Bootstrap {
     /** 把 device_proof 里与当前设备相关的字段换成本机 profile。 */
     static byte[] boundDeviceProof(Map<String, String> params) {
         byte[] base = deviceProof(params.get("device_id"));
-        Map<Integer, Object> replacements = new LinkedHashMap<>();
+        Map<Integer, String> replacements = new LinkedHashMap<>();
         replacements.put(3, params.get("aid"));
         replacements.put(4, params.get("device_id"));
         replacements.put(5, params.get("cdid"));
@@ -297,9 +305,9 @@ public final class V5Bootstrap {
         replacements.put(36, params.get("device_brand"));
         Proto proto = new Proto();
         for (V5Codec.Field field : V5Codec.wireFields(base)) {
-            Object replacement = replacements.get(field.number);
+            String replacement = replacements.get(field.number);
             if (replacement != null) {
-                proto.bytes(field.number, String.valueOf(replacement));
+                proto.bytes(field.number, replacement);
             } else if (field.encoding == 0) {
                 proto.varint(field.number, (Long) field.value);
             } else if (field.encoding == 2) {
@@ -361,18 +369,8 @@ public final class V5Bootstrap {
         return msg.toByteArray();
     }
 
-    static byte[] envelope(byte[] message, byte[] queryDigest, byte[] proof, int seconds,
-                           Map<String, String> params, V5Codec.ImageParts image, byte[] signingKey,
-                           byte[] prefix) {
-        int keyNonce = RANDOM.nextInt();
-        int frameNonce = RANDOM.nextInt();
-        String value = V5Cipher.envelopeV5(message, queryDigest, proof, seconds, keyNonce, frameNonce,
-                signingKey, image.frame, prefix, image.substitutions);
-        return value.getBytes(StandardCharsets.US_ASCII);
-    }
-
     static Map<String, String> headers(Map<String, String> params, byte[] query, byte[] body,
-                                       int seconds, byte[] envelope, int nextLadon, V5Sign.Core core) {
+                                       int seconds, String envelope, int nextLadon, byte[] prefix) {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Content-Type", "application/octet-stream");
         headers.put("Accept", "*/*");
@@ -382,9 +380,9 @@ public final class V5Bootstrap {
         headers.put("X-Argus", V5Cipher.base64Encode(V5Cipher.le32(seconds)));
         headers.put("X-Ladon", V5Cipher.base64Encode(bigEndian(nextLadon)));
         headers.put("X-Gorgon", V5Sign.gorgonV5(query, body, seconds,
-                RANDOM.nextInt(1 << 16), new byte[]{0x0A, 0x04}));
+                RANDOM.nextInt(1 << 16), new byte[]{prefix[0], prefix[1]}));
         headers.put("X-Helios", V5Ladon.ladonEncrypt(seconds, 646637794L, 8662L, randomBytes(4)));
-        headers.put("X-Medusa", new String(envelope, StandardCharsets.US_ASCII));
+        headers.put("X-Medusa", envelope);
         headers.put("X-SS-STUB", hex(V5Cipher.md5(body)).toUpperCase());
         headers.put("X-VC-Bdturing-SDK-Version", "4.0.3.cn");
         headers.put("X-TT-Trace-ID", "00-" + hex(randomBytes(16)) + "-" + hex(randomBytes(8)) + "-01");
@@ -413,6 +411,10 @@ public final class V5Bootstrap {
         byte[] out = new byte[length];
         RANDOM.nextBytes(out);
         return out;
+    }
+
+    static int randomInt(int bound) {
+        return RANDOM.nextInt(bound);
     }
 
     static String hex(byte[] data) {
