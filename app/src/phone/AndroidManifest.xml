@@ -8,6 +8,12 @@
         首页带普通 LAUNCHER，手机桌面就能看到；电视上也可以装（只是没有
         leanback 入口），不会影响 TV 包。
     -->
+    <!--
+        手机版不做应用内更新，去掉这个权限：它只给「安装 APK」用，手机端用不到，
+        留着没有意义还会被安全软件当成风险项。
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+
     <application
         android:theme="@style/PhoneTheme"
         tools:replace="android:theme">
