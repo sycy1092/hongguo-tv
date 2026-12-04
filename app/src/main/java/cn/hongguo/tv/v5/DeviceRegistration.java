@@ -283,6 +283,20 @@ public final class DeviceRegistration {
     }
 
     private static void save(Context context, Identity identity) {
+        // 内容接口复用这台注册设备：写进 DeviceIdentity 读的 hg_device（保留会话 id）。
+        android.content.SharedPreferences content =
+                context.getSharedPreferences("hg_device", Context.MODE_PRIVATE);
+        android.content.SharedPreferences.Editor editor = content.edit()
+                .putString("device_id", identity.deviceId)
+                .putString("iid", identity.iid)
+                .putString("cdid", identity.cdid);
+        if (content.getString("normal_session_id", "").isEmpty()) {
+            editor.putString("normal_session_id", java.util.UUID.randomUUID() + "#1");
+        }
+        if (content.getString("cold_start_session_id", "").isEmpty()) {
+            editor.putString("cold_start_session_id", java.util.UUID.randomUUID().toString());
+        }
+        editor.apply();
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString("device_id", identity.deviceId)
                 .putString("iid", identity.iid)

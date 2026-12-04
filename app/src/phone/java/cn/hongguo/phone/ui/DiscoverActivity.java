@@ -46,6 +46,10 @@ public class DiscoverActivity extends Activity {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        // 首次启动先领一台本机匿名设备，内容接口与取流都用它（失败就退回随包身份）。
+        if (cn.hongguo.tv.v5.DeviceRegistration.load(this) == null) {
+            cn.hongguo.tv.v5.DeviceRegistration.ensure(this);
+        }
         api = new Api(this);
         buildUi();
         load(true);
