@@ -474,6 +474,10 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
      */
     private static final java.util.Map<String, List<SeasonRepository.Season>> seasonMemory =
             new java.util.concurrent.ConcurrentHashMap<>();
+    /** 选集面板里正在查看的那一季（可能不是正在播放的季）。 */
+    private SeasonRepository.Season previewSeason;
+    private String previewSeasonId;
+    private List<Episode> previewEpisodes;
     private static final java.util.Set<String> seasonLoading =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -509,6 +513,15 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         List<SeasonRepository.Season> best = new java.util.ArrayList<>();
         SeasonRepository repository = new SeasonRepository(api);
         seasonLog("== loadSeasons sid=" + seriesId + " title=" + seriesTitle);
+        // 先走最快的一条：搜索 + 同族候选并发详情（有缓存时几乎瞬时）。
+        List<SeasonRepository.Season> detailed = loadSeasonsByDetail();
+        seasonLog("detail items=" + detailed.size());
+        if (detailed.size() > 1) {
+            seasonMemory.put(seriesId, detailed);
+            writeSeasonCache(seriesId, detailed);
+            seasonLog("final items=" + detailed.size() + " via detail");
+            return detailed;
+        }
         try {
             best = repository.overview(seriesId).items;
             seasonLog("official items=" + best.size());
@@ -516,9 +529,6 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             Log.w(TAG, "官方季信息失败", error);
             seasonLog("official failed: " + error);
         }
-        // 官方路径常常只认出其中几季（局部批量详情缺字段）；逐季补全总是跑一次，取更多的那份。
-        List<SeasonRepository.Season> detailed = loadSeasonsByDetail();
-        seasonLog("detail items=" + detailed.size());
         if (detailed.size() > best.size()) best = detailed;
         if (best.size() <= 1) {
             try {
@@ -537,6 +547,48 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             writeSeasonCache(seriesId, best);
         }
         return best;
+    }
+
+    /** 选集面板里点季 tab：只切换到「查看」这一季，不播放。 */
+    private void previewSeason(SeasonRepository.Season season) {
+        if (season == null) return;
+        if (season.series.seriesId.equals(seriesId)) {
+            previewSeason = null;
+            previewSeasonId = null;
+            previewEpisodes = null;
+            showEpisodePicker();
+            return;
+        }
+        if (season.series.seriesId.equals(previewSeasonId) && previewEpisodes != null) {
+            showEpisodePicker();
+            return;
+        }
+        statusView.setVisibility(View.VISIBLE);
+        statusView.setText("正在打开第 " + season.number + " 季…");
+        new Thread(() -> {
+            try {
+                JSONArray raw = Api.parseEpisodes(api.episodes(season.series.seriesId), season.series.seriesId);
+                final List<Episode> list = parseList(raw);
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    statusView.setVisibility(View.GONE);
+                    if (list.isEmpty()) {
+                        statusView.setVisibility(View.VISIBLE);
+                        statusView.setText("第 " + season.number + " 季没有可播的集");
+                        return;
+                    }
+                    previewSeason = season;
+                    previewSeasonId = season.series.seriesId;
+                    previewEpisodes = list;
+                    showEpisodePicker();
+                });
+            } catch (Exception error) {
+                ui.post(() -> {
+                    statusView.setVisibility(View.VISIBLE);
+                    statusView.setText("第 " + season.number + " 季打不开");
+                });
+            }
+        }, "preview-season").start();
     }
 
     /** 季列表缓存：同一部剧查一次就够，别每次播完都重新搜一遍。 */
@@ -764,9 +816,16 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         panel.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 14),
                 PhoneUi.dp(this, 16), PhoneUi.dp(this, 8));
 
-        TextView heading = PhoneUi.title(this, "选集 · 共 " + currentSeasonSize() + " 集", 16);
+        // 面板里显示哪一季的集：默认当前播放季；点了别的季 tab 只是切换查看，不播放。
+        final List<Episode> view = previewEpisodes != null && previewSeasonId != null
+                && !previewSeasonId.equals(seriesId) ? previewEpisodes : episodes;
+        final boolean previewing = view != episodes;
+        final int viewIndex = previewing ? -1 : index;
+
+        TextView heading = PhoneUi.title(this, "选集 · 共 " + (previewing ? view.size() : currentSeasonSize()) + " 集", 16);
         panel.addView(heading);
-        TextView hint = PhoneUi.text(this, seasonHint(), 11, PhoneUi.DIM);
+        TextView hint = PhoneUi.text(this, previewing && previewSeason != null
+                ? "第 " + previewSeason.number + " 季 · 选一集开始播放" : seasonHint(), 11, PhoneUi.DIM);
         hint.setPadding(0, PhoneUi.dp(this, 4), 0, 0);
         panel.addView(hint);
 
@@ -790,11 +849,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                         : PhoneUi.rounded(PhoneUi.CARD, 8, 0x22FFFFFF, this));
                 chip.setOnClickListener(v -> {
                     dialog.dismiss();
-                    if (active) {
-                        showEpisodePicker();
-                    } else {
-                        switchSeason(season, 0, false);
-                    }
+                    // 只切换「正在查看的季」，绝不因为点了季 tab 就开播。
+                    previewSeason(season);
                 });
                 LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-2, -2);
                 chipLp.rightMargin = PhoneUi.dp(this, 8);
@@ -811,15 +867,15 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         int gap = PhoneUi.dp(this, 8);
         int cell = (PhoneUi.screenWidth(this) - PhoneUi.dp(this, 32) - gap * (columns - 1)) / columns;
         LinearLayout row = null;
-        for (int i = 0; i < episodes.size(); i++) {
+        for (int i = 0; i < view.size(); i++) {
             if (i % columns == 0) {
                 row = PhoneUi.row(this);
                 row.setPadding(0, 0, 0, gap);
                 grid.addView(row, new LinearLayout.LayoutParams(-1, -2));
             }
             final int position = i;
-            boolean current = i == index;
-            TextView cellView = PhoneUi.text(this, String.valueOf(episodes.get(i).num), 14,
+            boolean current = i == viewIndex;
+            TextView cellView = PhoneUi.text(this, String.valueOf(view.get(i).num), 14,
                     current ? 0xFF17181C : PhoneUi.TEXT);
             cellView.setGravity(Gravity.CENTER);
             cellView.setPadding(0, PhoneUi.dp(this, 10), 0, PhoneUi.dp(this, 10));
@@ -828,7 +884,11 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     : PhoneUi.rounded(PhoneUi.CARD, 8, 0x22FFFFFF, this));
             cellView.setOnClickListener(v -> {
                 dialog.dismiss();
-                play(position);
+                if (previewing && previewSeason != null) {
+                    switchSeason(previewSeason, view.get(position).num, false);
+                } else {
+                    play(position);
+                }
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(cell, -2);
             if (i % columns != 0) lp.leftMargin = gap;
