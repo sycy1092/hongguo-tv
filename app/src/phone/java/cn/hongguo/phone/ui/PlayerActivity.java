@@ -343,24 +343,33 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
         videoBox.addView(bottomBar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 
-        // 画面手势：左右拖动定位，轻点显隐控制条。
+        // 画面手势：左右拖动定位，上下滑切集，轻点显隐控制条。
         videoBox.setOnTouchListener(new View.OnTouchListener() {
-            float downX;
+            float downX, downY;
             long startX;
             long downAt;
-            boolean seeking;
+            boolean seeking, swiping;
 
             @Override public boolean onTouch(View v, MotionEvent event) {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         downX = event.getX();
+                        downY = event.getY();
                         downAt = System.currentTimeMillis();
                         startX = player == null ? 0 : player.getCurrentPosition();
                         seeking = false;
+                        swiping = false;
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         if (player == null) return true;
                         float dx = event.getX() - downX;
+                        float dy = event.getY() - downY;
+                        // 纵向位移明显大于横向时按「切集」处理，不去拖进度。
+                        if (Math.abs(dy) > PhoneUi.dp(PlayerActivity.this, 24)
+                                && Math.abs(dy) > Math.abs(dx) * 1.4f) {
+                            swiping = true;
+                            return true;
+                        }
                         if (Math.abs(dx) > PhoneUi.dp(PlayerActivity.this, 18)) {
                             seeking = true;
                             long delta = (long) (dx / Math.max(1, videoBox.getWidth()) * player.getDuration());
@@ -370,7 +379,28 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                         }
                         return true;
                     case MotionEvent.ACTION_UP:
-                        if (seeking && player != null) {
+                        float upDy = event.getY() - downY;
+                        if (swiping && Math.abs(upDy) > PhoneUi.dp(PlayerActivity.this, 60)) {
+                            // 上滑下一集，下滑上一集。
+                            if (upDy < 0) {
+                                if (index + 1 < episodes.size()) {
+                                    automaticAdvance = true;
+                                    play(index + 1);
+                                } else {
+                                    statusView.setVisibility(View.VISIBLE);
+                                    statusView.setText("已是本季最后一集");
+                                    setControlsVisible(true);
+                                }
+                            } else if (index > 0) {
+                                automaticAdvance = true;
+                                play(index - 1);
+                            } else {
+                                statusView.setVisibility(View.VISIBLE);
+                                statusView.setText("已是第一集");
+                                setControlsVisible(true);
+                            }
+                            scheduleHide();
+                        } else if (seeking && player != null) {
                             player.seekTo(seekBar.getProgress());
                             scheduleHide();
                         } else if (System.currentTimeMillis() - downAt < 300) {
@@ -824,7 +854,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         if (preparation != null) preparation.cancel();
         final PreparationCancellation cancellation = new PreparationCancellation();
         preparation = cancellation;
-        statusView.setText("第 " + episode.num + " 集 准备中…");
+        statusView.setText("第 " + episode.num + " 集 缓冲中…");
         statusView.setVisibility(View.VISIBLE);
         // 默认不显示按钮和进度条，轻点画面才出来。
         setControlsVisible(false);

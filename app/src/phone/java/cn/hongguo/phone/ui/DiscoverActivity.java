@@ -91,11 +91,9 @@ public class DiscoverActivity extends Activity {
         root.setBackgroundColor(PhoneUi.BG);
 
         LinearLayout header = PhoneUi.row(this);
-        header.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 14),
-                PhoneUi.dp(this, 16), PhoneUi.dp(this, 6));
-        TextView brand = PhoneUi.title(this, "发现", 22);
-        brand.setTextColor(PhoneUi.ACCENT);
-        header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
+        header.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 10),
+                PhoneUi.dp(this, 16), PhoneUi.dp(this, 2));
+        header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         TextView search = PhoneUi.button(this, "搜索", false);
         search.setOnClickListener(v -> startActivity(new Intent(this, SearchActivity.class)));
         header.addView(search);

@@ -17,10 +17,11 @@ import android.widget.TextView;
 final class PhoneNav {
 
     static final int DISCOVER = 0;
-    static final int RANKINGS = 1;
-    static final int MINE = 2;
+    static final int RECOMMEND = 1;
+    static final int RANKINGS = 2;
+    static final int MINE = 3;
 
-    private static final String[] LABELS = {"发现", "排行榜", "我的"};
+    private static final String[] LABELS = {"发现", "推荐", "排行榜", "我的"};
 
     private PhoneNav() {}
 
@@ -58,7 +59,8 @@ final class PhoneNav {
 
     private static void open(Activity activity, int target) {
         Class<?> page = target == RANKINGS ? RankingsActivity.class
-                : target == MINE ? MineActivity.class : DiscoverActivity.class;
+                : target == MINE ? MineActivity.class
+                : target == RECOMMEND ? RecommendActivity.class : DiscoverActivity.class;
         Intent intent = new Intent(activity, page);
         // 顶层只留一个页面：新页面起来后关掉当前页，避免栈里堆一串。
         intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
