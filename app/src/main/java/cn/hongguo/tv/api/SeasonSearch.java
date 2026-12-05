@@ -22,7 +22,7 @@ public final class SeasonSearch {
         if (query == null || query.trim().isEmpty() || query.length() > 80 || source == null) throw SeasonMatcher.unavailable();
         List<Api.Series> out = new ArrayList<>(); Set<String> seen = new HashSet<>();
         String offset = "0", passback = "", searchId = "";
-        for (int page = 0; page < 12; page++) {
+        for (int page = 0; page < 4; page++) {
             Map<String, String> q = new LinkedHashMap<>();
             q.put("query", query); q.put("tab_name", "feed"); q.put("tab_type", "29"); q.put("search_source", "1");
             q.put("offset", offset); q.put("count", "0"); q.put("use_correct", "false");

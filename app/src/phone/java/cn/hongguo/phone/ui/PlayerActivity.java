@@ -472,7 +472,40 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
      * 季列表：官方仓库 → 逐季拉单剧详情补全 → 标题兜底，取到季数最多的那一份。
      * 批量详情经常缺官方字段，逐季拉一次才能按 album + season_index 把每一季都认出来。
      */
+    private static final java.util.Map<String, List<SeasonRepository.Season>> seasonMemory =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Set<String> seasonLoading =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     private List<SeasonRepository.Season> loadSeasons() {
+        // 同一步剧只查一次：预热和打开选集可能同时进来，第二个直接等第一个的结果。
+        if (!seasonLoading.add(seriesId)) {
+            for (int i = 0; i < 150; i++) {
+                List<SeasonRepository.Season> running = seasonMemory.get(seriesId);
+                if (running != null) return running;
+                try { Thread.sleep(100); } catch (InterruptedException ignored) { break; }
+            }
+            return new java.util.ArrayList<>();
+        }
+        try {
+            return loadSeasonsOnce();
+        } finally {
+            seasonLoading.remove(seriesId);
+        }
+    }
+
+    private List<SeasonRepository.Season> loadSeasonsOnce() {
+        List<SeasonRepository.Season> cached = seasonMemory.get(seriesId);
+        if (cached != null && cached.size() > 1) {
+            seasonLog("== memory hit sid=" + seriesId + " items=" + cached.size());
+            return cached;
+        }
+        cached = readSeasonCache(seriesId);
+        if (cached != null && cached.size() > 1) {
+            seasonLog("== disk hit sid=" + seriesId + " items=" + cached.size());
+            seasonMemory.put(seriesId, cached);
+            return cached;
+        }
         List<SeasonRepository.Season> best = new java.util.ArrayList<>();
         SeasonRepository repository = new SeasonRepository(api);
         seasonLog("== loadSeasons sid=" + seriesId + " title=" + seriesTitle);
@@ -499,7 +532,77 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             }
         }
         seasonLog("final items=" + best.size());
+        if (best.size() > 1) {
+            seasonMemory.put(seriesId, best);
+            writeSeasonCache(seriesId, best);
+        }
         return best;
+    }
+
+    /** 季列表缓存：同一部剧查一次就够，别每次播完都重新搜一遍。 */
+    private List<SeasonRepository.Season> readSeasonCache(String sid) {
+        try {
+            android.content.SharedPreferences sp =
+                    getSharedPreferences("hg_season_cache", MODE_PRIVATE);
+            String raw = sp.getString(sid, null);
+            if (raw == null) return null;
+            int cut = raw.indexOf('\n');
+            long savedAt = Long.parseLong(raw.substring(0, cut));
+            if (System.currentTimeMillis() - savedAt > 6L * 3600_000L) return null;
+            org.json.JSONArray rows = new org.json.JSONArray(raw.substring(cut + 1));
+            List<SeasonRepository.Season> out = new java.util.ArrayList<>();
+            for (int i = 0; i < rows.length(); i++) {
+                org.json.JSONObject row = rows.optJSONObject(i);
+                if (row == null) continue;
+                Api.Series series = new Api.Series();
+                series.seriesId = row.optString("sid", "");
+                series.title = row.optString("t", "");
+                series.episodeCount = row.optInt("c", 0);
+                if (series.seriesId.isEmpty()) continue;
+                out.add(SeasonRepository.Season.of(row.optInt("n", 0), series, row.optInt("f", 1)));
+            }
+            return out.isEmpty() ? null : out;
+        } catch (Exception error) {
+            return null;
+        }
+    }
+
+    private void writeSeasonCache(String sid, List<SeasonRepository.Season> seasons) {
+        try {
+            org.json.JSONArray rows = new org.json.JSONArray();
+            for (SeasonRepository.Season season : seasons) {
+                org.json.JSONObject row = new org.json.JSONObject();
+                row.put("n", season.number);
+                row.put("sid", season.series.seriesId);
+                row.put("t", season.series.title);
+                row.put("c", season.series.episodeCount);
+                row.put("f", season.firstEpisode);
+                rows.put(row);
+            }
+            getSharedPreferences("hg_season_cache", MODE_PRIVATE).edit()
+                    .putString(sid, System.currentTimeMillis() + "\n" + rows.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 进播放页就开始预热季列表，播完最后一集时就不用现查。 */
+    private void warmSeasons() {
+        if (seriesId == null || seriesId.isEmpty()) return;
+        if (readSeasonCache(seriesId) != null) return;
+        new Thread(() -> {
+            try {
+                List<SeasonRepository.Season> value = loadSeasons();
+                if (value != null && value.size() > 1) {
+                    ui.post(() -> {
+                        if (!isFinishing() && !isDestroyed()) {
+                            seasons = value;
+                            seasonsLoaded = true;
+                        }
+                    });
+                }
+            } catch (Exception ignored) {
+            }
+        }, "warm-seasons").start();
     }
 
     /** DEBUG：季识别的每一步写进 files/season-debug.txt，手机上看不到 logcat 时用它定位。 */
@@ -552,19 +655,42 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 Api.Series hit = hits.get(i);
                 if (hit != null) seasonLog("  hit " + hit.seriesId + " " + hit.title);
             }
-            java.util.Map<Integer, SeasonRepository.Season> found = new java.util.LinkedHashMap<>();
+            // 先按标题家族预筛，只对「同一部剧的某一季」拉详情；召回里绝大部分是别家剧。
+            final String currentKey = titleKey(currentTitle.base);
+            java.util.List<Api.Series> family = new java.util.ArrayList<>();
             for (Api.Series hit : hits) {
                 if (hit == null || hit.seriesId == null || hit.seriesId.isEmpty()) continue;
-                if (found.size() >= 40) break;
+                if (hit.seriesId.equals(seriesId)) { family.add(hit); continue; }
+                cn.hongguo.tv.api.SeasonMatcher.Title row =
+                        cn.hongguo.tv.api.SeasonMatcher.parseTitle(hit.title);
+                if (row.index > 0 && titleKey(row.base).equals(currentKey)) family.add(hit);
+                if (family.size() >= 24) break;
+            }
+            seasonLog("detail: family=" + family.size());
+
+            // 并发拉详情：串行拉几十条会让「播完本季」等太久。
+            final cn.hongguo.tv.api.SeasonMatcher.Metadata currentMeta = current;
+            java.util.concurrent.ExecutorService pool =
+                    java.util.concurrent.Executors.newFixedThreadPool(4);
+            java.util.List<java.util.concurrent.Future<cn.hongguo.tv.api.SeasonMatcher.Metadata>> tasks =
+                    new java.util.ArrayList<>();
+            for (final Api.Series hit : family) {
+                tasks.add(pool.submit(() -> hit.seriesId.equals(seriesId)
+                        ? currentMeta : singleMetadata(hit.seriesId)));
+            }
+            pool.shutdown();
+            java.util.Map<Integer, SeasonRepository.Season> found = new java.util.LinkedHashMap<>();
+            for (int i = 0; i < family.size(); i++) {
+                Api.Series hit = family.get(i);
                 try {
-                    cn.hongguo.tv.api.SeasonMatcher.Metadata meta = hit.seriesId.equals(seriesId)
-                            ? current : singleMetadata(hit.seriesId);
+                    cn.hongguo.tv.api.SeasonMatcher.Metadata meta =
+                            tasks.get(i).get(10, java.util.concurrent.TimeUnit.SECONDS);
                     if (meta == null) continue;
                     int number = cn.hongguo.tv.api.SeasonMatcher.matchNumber(current, meta);
                     if (number <= 0) {
                         cn.hongguo.tv.api.SeasonMatcher.Title row =
                                 cn.hongguo.tv.api.SeasonMatcher.parseTitle(meta.series.title);
-                        if (row.index > 0 && titleKey(row.base).equals(titleKey(currentTitle.base))) {
+                        if (row.index > 0 && titleKey(row.base).equals(currentKey)) {
                             number = row.index;
                         }
                     }
@@ -1160,6 +1286,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 setControlsVisible(false);
                 tick();
                 startPrefetch();
+        warmSeasons();
             });
             mp.setOnCompletionListener(media -> onEpisodeEnd());
             mp.setOnErrorListener((media, what, extra) -> {
