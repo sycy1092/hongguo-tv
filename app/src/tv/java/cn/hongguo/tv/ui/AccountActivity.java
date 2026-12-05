@@ -157,8 +157,14 @@ public class AccountActivity extends TvActivity {
         accountBack = back;
         back.setText("返回");
         back.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        back.setTextColor(TvUi.TEXT);
         back.setAllCaps(false);
         back.setPadding(dp(16), 0, dp(16), 0);
+        back.setMinWidth(0);
+        back.setMinHeight(0);
+        // 之前这里是裸 Button，深色主题下没有任何背景/描边，看着像“没有样式”。
+        back.setBackground(TvFocus.stateBg(this, 10, TvUi.SURFACE,
+                0xFF263750, 0xFF324259, TvUi.ACCENT));
         back.setOnClickListener(v -> finish());
         top.addView(back, new LinearLayout.LayoutParams(dp(96), dp(34)));
         TextView title = new TextView(this);
@@ -176,7 +182,12 @@ public class AccountActivity extends TvActivity {
         Button upd = new Button(this);
         upd.setText("检查更新");
         upd.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        upd.setTextColor(TvUi.TEXT);
         upd.setAllCaps(false);
+        upd.setMinWidth(0);
+        upd.setMinHeight(0);
+        upd.setBackground(TvFocus.stateBg(this, 10, TvUi.SURFACE,
+                0xFF263750, 0xFF324259, TvUi.ACCENT));
         upd.setPadding(dp(14), 0, dp(14), 0);
         upd.setOnClickListener(v -> checkUpdate());
         top.addView(upd, new LinearLayout.LayoutParams(dp(140), dp(34)));
