@@ -282,14 +282,11 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 PhoneUi.dp(this, 6), PhoneUi.dp(this, 3));
         qualityBtn.setBackground(PhoneUi.rounded(PhoneUi.CARD, 8, 0x33FFFFFF, this));
         qualityBtn.setOnClickListener(v -> showQualityPicker());
-        modeBtn = PhoneUi.text(this, fillScreen ? "铺满" : "适应", 12, PhoneUi.ACCENT);
-        modeBtn.setPadding(PhoneUi.dp(this, 8), PhoneUi.dp(this, 4),
-                PhoneUi.dp(this, 8), PhoneUi.dp(this, 4));
+        modeBtn = PhoneUi.text(this, fillScreen ? "铺满" : "适应", 10, PhoneUi.ACCENT);
+        modeBtn.setPadding(PhoneUi.dp(this, 5), PhoneUi.dp(this, 3),
+                PhoneUi.dp(this, 5), PhoneUi.dp(this, 3));
         modeBtn.setBackground(PhoneUi.rounded(PhoneUi.CARD, 8, 0x33FFFFFF, this));
         modeBtn.setOnClickListener(v -> toggleFillMode());
-        LinearLayout.LayoutParams modeLp = new LinearLayout.LayoutParams(-2, -2);
-        modeLp.leftMargin = PhoneUi.dp(this, 6);
-        progressRow.addView(modeBtn, modeLp);
         bottomBar.addView(progressRow);
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
@@ -323,11 +320,14 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         nextLp.leftMargin = PhoneUi.dp(this, 6);
         buttonRow.addView(next, nextLp);
         buttonRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        // 倍速、画质挪到这一行，进度条那条只留时间轴和画面模式。
+        // 倍速、画质、画面模式都放这一行，进度条那条只留时间轴。
         buttonRow.addView(speedBtn);
         LinearLayout.LayoutParams qualityLp = new LinearLayout.LayoutParams(-2, -2);
-        qualityLp.leftMargin = PhoneUi.dp(this, 6);
+        qualityLp.leftMargin = PhoneUi.dp(this, 5);
         buttonRow.addView(qualityBtn, qualityLp);
+        LinearLayout.LayoutParams modeLp = new LinearLayout.LayoutParams(-2, -2);
+        modeLp.leftMargin = PhoneUi.dp(this, 5);
+        buttonRow.addView(modeBtn, modeLp);
         // 横版片源才有全屏按钮：竖屏片源本来就铺满，用不上。
         fullscreenBtn = controlButton("全屏", false);
         fullscreenBtn.setVisibility(View.GONE);
