@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 电视版和手机版并存时不能同名：手机上两个图标都叫「果果短剧」会分不清。 -->
+    <string name="app_name">红果客厅</string>
+</resources>
