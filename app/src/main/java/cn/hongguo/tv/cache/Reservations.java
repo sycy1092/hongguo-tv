@@ -1,4 +1,4 @@
-package cn.hongguo.phone.ui;
+package cn.hongguo.tv.cache;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -16,22 +16,22 @@ import cn.hongguo.tv.account.AccountApi;
  * 解析单独抽出来，方便用合成 JSON 跑 JVM 单测；写入（预约/取消）上游仍是关闭状态，
  * 电脑版也只做了读取核对，所以这里同样只读。
  */
-final class Reservations {
+public final class Reservations {
 
     private Reservations() {}
 
-    static final class Item {
-        String id = "", title = "", cover = "", note = "";
-        int episodeCount;
-        long publishAt;
-        boolean online;
+    public static final class Item {
+        public String id = "", title = "", cover = "", note = "";
+        public int episodeCount;
+        public long publishAt;
+        public boolean online;
     }
 
     /** 一页 20 条，最多取两页（40 条）足够手机端浏览。 */
     static final int PAGE = 20;
     private static final int MAX_PAGES = 2;
 
-    static List<Item> fetch(AccountApi api, Account account) throws IOException {
+    public static List<Item> fetch(AccountApi api, Account account) throws IOException {
         List<Item> all = new ArrayList<>();
         for (boolean online : new boolean[]{false, true}) {
             int offset = 0;

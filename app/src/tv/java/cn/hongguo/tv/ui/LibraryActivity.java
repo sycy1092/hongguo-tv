@@ -17,13 +17,17 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import cn.hongguo.tv.account.Account;
+import cn.hongguo.tv.account.AccountApi;
 import cn.hongguo.tv.api.Api;
 import cn.hongguo.tv.cache.LibraryRepository;
+import cn.hongguo.tv.cache.Reservations;
 import cn.hongguo.tv.cache.WatchRecord;
 
 /** Account-isolated history with honest dates, resumable positions and bounded UI pages. */
 public class LibraryActivity extends TvActivity {
     public static Intent intent(android.content.Context context,boolean favorites){return new Intent(context,LibraryActivity.class).putExtra("favorites",favorites);}
+    /** 预约：和手机「我的 · 预约」同一份账号数据，只读。 */
+    public static Intent reservations(android.content.Context context){return new Intent(context,LibraryActivity.class).putExtra("reservations",true);}
     private LibraryRepository library;
     private LinearLayout content,root;
     private TextView summary,sync,previous,next;
@@ -31,6 +35,13 @@ public class LibraryActivity extends TvActivity {
     private ScrollView scroll;
     private View firstRecordAction;
     private boolean favorites;
+    private boolean reservations;
+    private LinearLayout controlsRow,pagingRow;
+    private final List<Reservations.Item> reserveItems=new ArrayList<>();
+    private String reserveError="";
+    private boolean reserveLoading;
+    private int reserveOffset;
+    private static final int RESERVE_PAGE=8;
     private int offset;
     private String query="",currentOwner="";
     private static final int PAGE_SIZE=24;
@@ -39,21 +50,42 @@ public class LibraryActivity extends TvActivity {
     private final Runnable searched=()->{offset=0;render();};
     private final java.util.Set<String> requestedMetadata=new java.util.HashSet<>();
 
-    @Override protected void onCreate(Bundle saved){super.onCreate(saved);library=LibraryRepository.get(this);favorites=getIntent().getBooleanExtra("favorites",false);if(saved!=null){offset=saved.getInt("offset");query=saved.getString("query","");}buildUi();render();}
+    @Override protected void onCreate(Bundle saved){
+        try{
+            super.onCreate(saved);
+            library=LibraryRepository.get(this);
+            favorites=getIntent().getBooleanExtra("favorites",false);
+            reservations=getIntent().getBooleanExtra("reservations",false);
+            if(saved!=null){offset=saved.getInt("offset");query=saved.getString("query","");}
+            buildUi();
+            if(reservations){controlsRow.setVisibility(View.GONE);pagingRow.setVisibility(View.GONE);loadReservations();}
+            render();
+        }catch(Throwable error){
+            if(cn.hongguo.tv.BuildConfig.DEBUG){
+                try(java.io.FileWriter writer=new java.io.FileWriter(
+                        new java.io.File(getExternalFilesDir(null),"tv-crash.log"),false)){
+                    writer.write(error.getClass().getName()+": "+error.getMessage()+"\n");
+                    for(StackTraceElement line:error.getStackTrace()) writer.write("  at "+line+"\n");
+                }catch(Exception ignored){}
+            }
+            throw error;
+        }
+    }
     private void buildUi(){
         root=TvUi.column(this);root.setBackgroundColor(TvUi.BG);root.setPadding(dp(48),dp(28),dp(48),dp(24));
-        LinearLayout header=TvUi.header(this,favorites?"我的追剧":"观看历史");sync=TvUi.button(this,"同步手机记录",false,()->library.sync(true));sync.setTag("library-sync");header.addView(sync);root.addView(header);
+        LinearLayout header=TvUi.header(this,reservations?"我的预约":favorites?"我的追剧":"观看历史");sync=TvUi.button(this,"同步手机记录",false,()->library.sync(true));sync.setTag("library-sync");header.addView(sync);root.addView(header);
         summary=TvUi.text(this,"",14,TvUi.DIM);summary.setPadding(0,dp(14),0,dp(18));root.addView(summary);
-        LinearLayout controls=TvUi.row(this);
+        controlsRow=TvUi.row(this);LinearLayout controls=controlsRow;
         search=new EditText(this);search.setId(View.generateViewId());search.setTag("history-search");search.setSingleLine(true);search.setHint(favorites?"搜索追剧作品":"搜索全部观看历史");search.setTextSize(16);search.setTextColor(TvUi.TEXT);search.setHintTextColor(TvUi.DIM);search.setPadding(dp(16),0,dp(16),0);search.setBackground(TvFocus.stateBg(this,12,TvUi.SURFACE,0xFF263750,0xFF324259,TvUi.ACCENT));search.setText(query);controls.addView(search,new LinearLayout.LayoutParams(0,dp(46),1));
         TextView clear=TvUi.button(this,"清空搜索",false,()->search.setText(""));LinearLayout.LayoutParams clearLp=new LinearLayout.LayoutParams(dp(112),dp(44));clearLp.setMargins(dp(12),0,0,0);controls.addView(clear,clearLp);root.addView(controls);
         search.setOnEditorActionListener((v,action,event)->{hideKeyboard();ui.removeCallbacks(searched);offset=0;render();if(firstRecordAction!=null)firstRecordAction.requestFocus();return true;});
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){query=s.toString();ui.removeCallbacks(searched);ui.postDelayed(searched,200);}public void afterTextChanged(Editable s){}});
         scroll=new ScrollView(this);scroll.setFocusable(false);scroll.setVerticalScrollBarEnabled(false);scroll.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);content=TvUi.column(this);content.setPadding(0,dp(18),0,dp(16));scroll.addView(content);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout paging=TvUi.row(this);previous=TvUi.button(this,"上一页",false,()->{offset=Math.max(0,offset-PAGE_SIZE);scroll.scrollTo(0,0);render();});previous.setTag("history-previous");next=TvUi.button(this,"下一页",false,()->{offset+=PAGE_SIZE;scroll.scrollTo(0,0);render();});next.setTag("history-next");paging.addView(previous,new LinearLayout.LayoutParams(dp(110),dp(44)));paging.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));paging.addView(TvUi.text(this,"记录保存在本机 · 联网后自动同步",13,TvUi.DIM));paging.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));paging.addView(next,new LinearLayout.LayoutParams(dp(110),dp(44)));root.addView(paging);setContentView(root);sync.requestFocus();
+        pagingRow=TvUi.row(this);LinearLayout paging=pagingRow;previous=TvUi.button(this,"上一页",false,()->{offset=Math.max(0,offset-PAGE_SIZE);scroll.scrollTo(0,0);render();});previous.setTag("history-previous");next=TvUi.button(this,"下一页",false,()->{offset+=PAGE_SIZE;scroll.scrollTo(0,0);render();});next.setTag("history-next");paging.addView(previous,new LinearLayout.LayoutParams(dp(110),dp(44)));paging.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));paging.addView(TvUi.text(this,"记录保存在本机 · 联网后自动同步",13,TvUi.DIM));paging.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));paging.addView(next,new LinearLayout.LayoutParams(dp(110),dp(44)));root.addView(paging);setContentView(root);sync.requestFocus();
     }
     private void render(){
         if(isDestroyed()||content==null)return;
+        if(reservations){renderReservations();return;}
         String owner=library.owner();if(!currentOwner.equals(owner)){offset=0;currentOwner=owner;requestedMetadata.clear();}
         View old=getCurrentFocus();Object tag=old==null?null:old.getTag();boolean contained=isWithin(old,content);int scrollY=scroll.getScrollY();
         content.removeAllViews();sync.setText(library.syncing()?"正在同步…":"同步手机记录");sync.setEnabled(Account.load(this).loggedIn()&&!library.syncing());
@@ -90,5 +122,136 @@ public class LibraryActivity extends TvActivity {
     @Override protected void onPause(){if(library!=null)library.unobserve(refresh);super.onPause();}
     @Override protected void onDestroy(){ui.removeCallbacks(searched);if(library!=null)library.unobserve(refresh);super.onDestroy();}
     @Override protected void onSaveInstanceState(Bundle state){state.putInt("offset",offset);state.putString("query",query);super.onSaveInstanceState(state);}
+    // ------------------------------------------------------------ 预约（只读同步）
+
+    private void loadReservations(){
+        if(!Account.load(this).loggedIn()){reserveLoading=false;reserveError="";render();return;}
+        reserveLoading=true;reserveError="";render();
+        final Account snapshot=Account.load(this);
+        new Thread(()->{
+            List<Reservations.Item> items=null;String failure="";
+            try{items=Reservations.fetch(new AccountApi(this),snapshot);}
+            catch(Exception error){failure=error.getMessage()==null?"预约列表暂时读不到":error.getMessage();}
+            final List<Reservations.Item> result=items;final String message=failure;
+            runOnUiThread(()->{
+                if(isDestroyed())return;
+                reserveLoading=false;
+                if(result!=null){reserveItems.clear();reserveItems.addAll(result);}
+                reserveError=message;
+                render();
+            });
+        },"tv-reservations").start();
+    }
+
+    private void renderReservations(){
+        content.removeAllViews();
+        boolean loggedIn=Account.load(this).loggedIn();
+        previous.setEnabled(false);next.setEnabled(false);
+        int offline=0,online=0;
+        for(Reservations.Item item:reserveItems) if(item.online) online++; else offline++;
+        summary.setText((loggedIn?"账号里的预约 · "+(offline+online)+" 部":"登录后同步账号里的预约")
+                +(offline>0?" · 待上线 "+offline:"")+(online>0?" · 已上线 "+online:"")
+                +"\n预约和取消在电脑版操作，这里只同步展示");
+        if(!reserveError.isEmpty()){
+            LinearLayout empty=TvUi.column(this);empty.setPadding(dp(28),dp(40),dp(28),dp(36));
+            empty.setBackground(TvFocus.round(this,18,TvUi.SURFACE,0,0));
+            empty.addView(TvUi.heading(this,"预约列表暂时读不到",24));
+            empty.addView(TvUi.text(this,reserveError,15,TvUi.DIM));
+            TextView retry=TvUi.button(this,"重试",true,this::loadReservations);
+            retry.setTag("reserve-retry");
+            LinearLayout.LayoutParams retryLp=new LinearLayout.LayoutParams(dp(132),dp(44));
+            retryLp.setMargins(0,dp(16),0,0);empty.addView(retry,retryLp);
+            content.addView(empty);
+            retry.requestFocus();
+            return;
+        }
+        if(reserveLoading&&reserveItems.isEmpty()){
+            content.addView(TvUi.text(this,"正在读取预约…",16,TvUi.DIM));
+            return;
+        }
+        if(reserveItems.isEmpty()){
+            LinearLayout empty=TvUi.column(this);empty.setPadding(dp(28),dp(40),dp(28),dp(36));
+            empty.setBackground(TvFocus.round(this,18,TvUi.SURFACE,0,0));
+            empty.addView(TvUi.heading(this,loggedIn?"这个账号还没有预约":"登录后可以看到预约",24));
+            empty.addView(TvUi.text(this,loggedIn?"在电脑版里预约还没上线的短剧，这里会同步显示。":"手机和电视用同一个账号，预约列表是同一份。",15,TvUi.DIM));
+            TextView action=TvUi.button(this,loggedIn?"去精选看看":"去登录",true,()->{
+                if(loggedIn) finish(); else startActivity(new android.content.Intent(this,AccountActivity.class));
+            });
+            LinearLayout.LayoutParams actionLp=new LinearLayout.LayoutParams(dp(160),dp(44));
+            actionLp.setMargins(0,dp(16),0,0);empty.addView(action,actionLp);
+            content.addView(empty);
+            action.requestFocus();
+            return;
+        }
+        List<Reservations.Item> offlineItems=new ArrayList<>(),onlineItems=new ArrayList<>();
+        for(Reservations.Item item:reserveItems) if(item.online) onlineItems.add(item); else offlineItems.add(item);
+        List<List<View>> focus=new ArrayList<>();
+        appendReserveSection("待上线",offlineItems,focus);
+        appendReserveSection("已上线",onlineItems,focus);
+        TvFocus.linkRows(focus);
+        if(!focus.isEmpty()){
+            firstRecordAction=focus.get(0).get(0);
+            search.setNextFocusDownId(firstRecordAction.getId());
+            content.post(()->{if(!isDestroyed()&&getCurrentFocus()==null)firstRecordAction.requestFocus();});
+        }
+    }
+
+    private void appendReserveSection(String title,List<Reservations.Item> items,List<List<View>> focus){
+        if(items.isEmpty())return;
+        TextView heading=TvUi.heading(this,title+" · "+items.size()+" 部",20);
+        heading.setPadding(0,dp(16),0,dp(12));
+        content.addView(heading);
+        for(int from=0;from<items.size();from+=4){
+            LinearLayout row=TvUi.row(this);List<View> cells=new ArrayList<>();
+            for(int i=0;i<4;i++){
+                if(from+i>=items.size()){row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));continue;}
+                View card=reserveCard(items.get(from+i));
+                LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);
+                p.setMargins(0,0,i==3?0:dp(16),dp(16));
+                row.addView(card,p);cells.add(card);
+            }
+            content.addView(row);focus.add(cells);
+        }
+    }
+
+    private View reserveCard(Reservations.Item item){
+        LinearLayout card=TvUi.column(this);
+        card.setId(View.generateViewId());
+        card.setTag("reserve:"+item.id);
+        card.setPadding(dp(8),dp(8),dp(8),dp(12));
+        TvFocus.applyCard(card,this,12);
+        card.addView(TvUi.poster(this,item.cover,184,230));
+        TextView title=TvUi.heading(this,item.title.isEmpty()?"预约作品":item.title,17);
+        title.setMaxLines(2);title.setMinLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setPadding(dp(4),dp(10),dp(4),0);
+        card.addView(title);
+        TextView meta=TvUi.text(this,reserveMeta(item),13,item.online?TvUi.ACCENT:TvUi.DIM);
+        meta.setPadding(dp(4),dp(6),0,0);
+        card.addView(meta);
+        card.setContentDescription(item.title+"，"+reserveMeta(item));
+        card.setOnClickListener(v->{
+            if(item.online&&!item.id.isEmpty()){
+                Api.Series series=new Api.Series();
+                series.seriesId=item.id;
+                series.title=item.title;
+                series.cover=item.cover;
+                series.episodeCount=item.episodeCount;
+                SeriesDialog.show(this,series,library);
+            }else{
+                new android.app.AlertDialog.Builder(this).setTitle(item.title)
+                        .setMessage(reserveMeta(item)+"\n\n还没上线，上线后可以在播放页选集观看。")
+                        .setPositiveButton("知道了",null).show();
+            }
+        });
+        return card;
+    }
+
+    private String reserveMeta(Reservations.Item item){
+        if(!item.note.isEmpty())return item.note;
+        if(item.publishAt>0)
+            return "预计 "+new SimpleDateFormat("M月d日",Locale.CHINA).format(new Date(item.publishAt))+" 上线";
+        return item.online?"已上线":"待上线";
+    }
+
     private int dp(int value){return TvUi.dp(this,value);}
 }

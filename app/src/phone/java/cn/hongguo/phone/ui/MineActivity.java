@@ -28,6 +28,7 @@ import cn.hongguo.tv.account.AccountApi;
 import cn.hongguo.tv.api.Api;
 import cn.hongguo.tv.cache.HistoryStore;
 import cn.hongguo.tv.cache.LibraryRepository;
+import cn.hongguo.tv.cache.Reservations;
 import cn.hongguo.tv.cache.WatchRecord;
 import cn.hongguo.tv.ui.ImageLoader;
 

@@ -1,4 +1,4 @@
-package cn.hongguo.phone.ui;
+package cn.hongguo.tv.cache;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -9,6 +9,7 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 import java.util.List;
+
 
 /** 预约列表解析：只读，待上线/已上线两个分区。 */
 public class ReservationsTest {
