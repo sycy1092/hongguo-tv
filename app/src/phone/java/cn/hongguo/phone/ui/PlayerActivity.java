@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Locale;
 
 import cn.hongguo.tv.account.Account;
+import cn.hongguo.tv.R;
 import cn.hongguo.tv.api.Api;
 import cn.hongguo.tv.cache.LibraryRepository;
 import cn.hongguo.tv.ui.ImageLoader;
@@ -97,7 +98,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     private FrameLayout videoBox;
     private LinearLayout topBar, bottomBar;
-    private TextView statusView, timeView, titleView, playPause, fullscreenBtn, favoriteBtn;
+    private TextView statusView, timeView, titleView, favoriteBtn;
+    private ImageView playPause, fullscreenBtn;
     private SeekBar seekBar;
     private boolean dragging;
     /** 最近一次视频的真实宽高，横竖屏切换后按它重新摆画面。 */
@@ -305,38 +307,38 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         });
 
         LinearLayout buttonRow = PhoneUi.row(this);
+        buttonRow.setGravity(Gravity.CENTER_VERTICAL);
         buttonRow.setPadding(0, PhoneUi.dp(this, 4), 0, 0);
-        TextView previous = controlButton("上一集", false);
+        ImageView previous = iconButton(R.drawable.ic_skip_previous, false);
+        previous.setContentDescription("上一集");
         previous.setOnClickListener(v -> play(index - 1));
         buttonRow.addView(previous);
-        playPause = controlButton("暂停", true);
+        playPause = iconButton(R.drawable.ic_pause, true);
         playPause.setOnClickListener(v -> togglePlayPause());
-        LinearLayout.LayoutParams pauseLp = new LinearLayout.LayoutParams(-2, -2);
+        LinearLayout.LayoutParams pauseLp = new LinearLayout.LayoutParams(iconSize(), rowHeight());
         pauseLp.leftMargin = PhoneUi.dp(this, 6);
         buttonRow.addView(playPause, pauseLp);
-        TextView next = controlButton("下一集", false);
+        ImageView next = iconButton(R.drawable.ic_skip_next, false);
+        next.setContentDescription("下一集");
         next.setOnClickListener(v -> play(index + 1));
-        LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(-2, -2);
+        LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(iconSize(), rowHeight());
         nextLp.leftMargin = PhoneUi.dp(this, 6);
         buttonRow.addView(next, nextLp);
         buttonRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         // 倍速、画质、画面模式都放这一行，进度条那条只留时间轴。
-        buttonRow.addView(speedBtn);
-        LinearLayout.LayoutParams qualityLp = new LinearLayout.LayoutParams(-2, -2);
-        qualityLp.leftMargin = PhoneUi.dp(this, 5);
-        buttonRow.addView(qualityBtn, qualityLp);
-        LinearLayout.LayoutParams modeLp = new LinearLayout.LayoutParams(-2, -2);
-        modeLp.leftMargin = PhoneUi.dp(this, 5);
-        buttonRow.addView(modeBtn, modeLp);
+        buttonRow.addView(speedBtn, chipParams(0));
+        buttonRow.addView(qualityBtn, chipParams(5));
+        buttonRow.addView(modeBtn, chipParams(5));
         // 横版片源才有全屏按钮：竖屏片源本来就铺满，用不上。
-        fullscreenBtn = controlButton("全屏", false);
+        fullscreenBtn = iconButton(R.drawable.ic_fullscreen, false);
         fullscreenBtn.setVisibility(View.GONE);
         fullscreenBtn.setOnClickListener(v -> toggleFullscreen());
-        LinearLayout.LayoutParams fullLp = new LinearLayout.LayoutParams(-2, -2);
+        LinearLayout.LayoutParams fullLp = new LinearLayout.LayoutParams(iconSize(), rowHeight());
         fullLp.leftMargin = PhoneUi.dp(this, 4);
-        fullLp.rightMargin = PhoneUi.dp(this, 8);
+        fullLp.rightMargin = PhoneUi.dp(this, 6);
         buttonRow.addView(fullscreenBtn, fullLp);
-        TextView picker = controlButton("选集", false);
+        ImageView picker = iconButton(R.drawable.ic_list, false);
+        picker.setContentDescription("选集");
         picker.setOnClickListener(v -> showEpisodePicker());
         buttonRow.addView(picker);
         bottomBar.addView(buttonRow);
@@ -641,6 +643,44 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     /** 底部一排按钮：字号和内边距都比默认紧凑，窄屏才放得下 7 个。 */
+    /** 底部一排图标按钮：统一 44×34dp 的圆角底，图标居中。 */
+    private ImageView iconButton(int icon, boolean primary) {
+        ImageView view = new ImageView(this);
+        view.setImageResource(icon);
+        view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        view.setPadding(PhoneUi.dp(this, 10), PhoneUi.dp(this, 7),
+                PhoneUi.dp(this, 10), PhoneUi.dp(this, 7));
+        view.setBackground(primary
+                ? PhoneUi.rounded(PhoneUi.ACCENT, 8, this)
+                : PhoneUi.rounded(PhoneUi.CARD, 8, 0x33FFFFFF, this));
+        view.setColorFilter(primary ? 0xFF17181C : 0xFFFFFFFF);
+        view.setClickable(true);
+        view.setLayoutParams(new LinearLayout.LayoutParams(iconSize(), rowHeight()));
+        return view;
+    }
+
+    private int iconSize() {
+        return PhoneUi.dp(this, 44);
+    }
+
+    private int rowHeight() {
+        return PhoneUi.dp(this, 34);
+    }
+
+    /** 倍速/画质/画面模式：和图标按钮同高，宽度按文字自适应。 */
+    private LinearLayout.LayoutParams chipParams(int leftMarginDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, rowHeight());
+        lp.leftMargin = PhoneUi.dp(this, leftMarginDp);
+        return lp;
+    }
+
+    /** 播放/暂停图标随手势切换。 */
+    private void setPlayPauseIcon(boolean playing) {
+        if (playPause == null) return;
+        playPause.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
+        playPause.setContentDescription(playing ? "暂停" : "播放");
+    }
+
     private TextView controlButton(String label, boolean primary) {
         TextView view = PhoneUi.button(this, label, primary);
         view.setTextSize(12);
@@ -791,7 +831,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         }
         if (fullscreenBtn != null) {
             fullscreenBtn.setVisibility(landscape ? View.VISIBLE : View.GONE);
-            fullscreenBtn.setText(fullscreen ? "退出全屏" : "全屏");
+            fullscreenBtn.setContentDescription(fullscreen ? "退出全屏" : "全屏");
         }
     }
 
@@ -805,7 +845,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         }
         applySystemBars();
-        if (fullscreenBtn != null) fullscreenBtn.setText(fullscreen ? "退出全屏" : "全屏");
+        if (fullscreenBtn != null) fullscreenBtn.setContentDescription(fullscreen ? "退出全屏" : "全屏");
         ui.postDelayed(this::applyStage, 300);
         scheduleHide();
     }
@@ -939,7 +979,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 media.start();
                 applySpeed(media);
                 statusView.setVisibility(View.GONE);
-                playPause.setText("暂停");
+                setPlayPauseIcon(true);
                 seekBar.setMax(media.getDuration());
                 setControlsVisible(false);
                 tick();
@@ -1113,7 +1153,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         // 本季最后一集：找下一季的第一集接着播（多季剧集）。
         statusView.setVisibility(View.VISIBLE);
         statusView.setText("本季已播完，正在找下一季…");
-        playPause.setText("播放");
+        setPlayPauseIcon(false);
         new Thread(() -> {
             List<SeasonCatalog.Season> found = null;
             try {
@@ -1164,7 +1204,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         if (player != null && !player.isPlaying()) {
             // setPlaybackParams 在暂停状态下可能把播放拉起来，这里恢复成暂停。
             player.pause();
-            playPause.setText("播放");
+            setPlayPauseIcon(false);
         }
     }
 
@@ -1199,13 +1239,13 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         }
         if (player.isPlaying()) {
             player.pause();
-            playPause.setText("播放");
+            setPlayPauseIcon(false);
             saveProgress();
             setControlsVisible(true);
         } else {
             player.start();
             applySpeed(player);
-            playPause.setText("暂停");
+            setPlayPauseIcon(true);
             scheduleHide();
         }
     }
