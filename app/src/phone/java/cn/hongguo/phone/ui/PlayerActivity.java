@@ -501,22 +501,26 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         panel.addView(hint);
 
         if (seasons != null && seasons.size() > 1) {
-            ScrollView bar = new ScrollView(this);
+            // 季多时横向滑动：每季固定 wrap_content（单行不压缩），第 6 季以后滑过去就能选。
+            android.widget.HorizontalScrollView bar = new android.widget.HorizontalScrollView(this);
             bar.setHorizontalScrollBarEnabled(false);
+            bar.setFillViewport(false);
             LinearLayout chips = PhoneUi.row(this);
-            chips.setPadding(0, PhoneUi.dp(this, 10), 0, 0);
+            chips.setPadding(0, PhoneUi.dp(this, 10), PhoneUi.dp(this, 4), 0);
             for (cn.hongguo.tv.cache.SeasonRepository.Season season : seasons) {
+                boolean active = season.series.seriesId.equals(seriesId);
                 TextView chip = PhoneUi.text(this, "第" + season.number + "季", 12,
-                        season.series.seriesId.equals(seriesId) ? 0xFF17181C : PhoneUi.TEXT);
+                        active ? 0xFF17181C : PhoneUi.TEXT);
                 chip.setGravity(Gravity.CENTER);
+                chip.setSingleLine(true);
                 chip.setPadding(PhoneUi.dp(this, 12), PhoneUi.dp(this, 6),
                         PhoneUi.dp(this, 12), PhoneUi.dp(this, 6));
-                chip.setBackground(season.series.seriesId.equals(seriesId)
+                chip.setBackground(active
                         ? PhoneUi.rounded(PhoneUi.ACCENT, 8, this)
                         : PhoneUi.rounded(PhoneUi.CARD, 8, 0x22FFFFFF, this));
                 chip.setOnClickListener(v -> {
                     dialog.dismiss();
-                    if (season.series.seriesId.equals(seriesId)) {
+                    if (active) {
                         showEpisodePicker();
                     } else {
                         switchSeason(season, 0, false);
@@ -526,8 +530,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 chipLp.rightMargin = PhoneUi.dp(this, 8);
                 chips.addView(chip, chipLp);
             }
-            bar.addView(chips, new ScrollView.LayoutParams(-2, -2));
-            panel.addView(bar);
+            bar.addView(chips, new android.widget.HorizontalScrollView.LayoutParams(-2, -2));
+            panel.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         }
 
         ScrollView scroller = new ScrollView(this);
