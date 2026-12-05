@@ -1,4 +1,4 @@
-package cn.hongguo.phone.ui;
+package cn.hongguo.tv.account;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -11,8 +11,8 @@ import org.junit.Test;
 public class LoginCodeTest {
 
     @Test public void roundTripsChineseNameAndCookie() {
-        String code = LoginCode.encode("cookie=1; sid=abc", "token-value", "1234567890", "用户名86799774");
-        LoginCode.Session session = LoginCode.parse(code);
+        String code = cn.hongguo.tv.account.LoginCode.encode("cookie=1; sid=abc", "token-value", "1234567890", "用户名86799774");
+        cn.hongguo.tv.account.LoginCode.Session session = cn.hongguo.tv.account.LoginCode.parse(code);
         assertEquals("cookie=1; sid=abc", session.cookie);
         assertEquals("token-value", session.token);
         assertEquals("1234567890", session.uid);
@@ -21,22 +21,22 @@ public class LoginCodeTest {
     }
 
     @Test public void acceptsPastedTextWithWhitespaceAndPadding() {
-        String code = LoginCode.encode("c", "t", "u", "n");
+        String code = cn.hongguo.tv.account.LoginCode.encode("c", "t", "u", "n");
         String pasted = "  " + code + "\n";
-        LoginCode.Session session = LoginCode.parse(pasted);
+        cn.hongguo.tv.account.LoginCode.Session session = cn.hongguo.tv.account.LoginCode.parse(pasted);
         assertEquals("c", session.cookie);
         assertEquals("t", session.token);
     }
 
     @Test public void emptyCredentialsAreNotUsable() {
-        assertFalse(new LoginCode.Session("", "", "u", "n").usable());
-        assertTrue(new LoginCode.Session("", "token-only", "u", "n").usable());
+        assertFalse(new cn.hongguo.tv.account.LoginCode.Session("", "", "u", "n").usable());
+        assertTrue(new cn.hongguo.tv.account.LoginCode.Session("", "token-only", "u", "n").usable());
     }
 
     @Test public void rejectsGarbageInsteadOfImportingSomethingWrong() {
         for (String bad : new String[]{"", "   ", "!!!!", "not-base64-json"}) {
             try {
-                LoginCode.parse(bad);
+                cn.hongguo.tv.account.LoginCode.parse(bad);
                 fail("should reject: " + bad);
             } catch (IllegalArgumentException expected) {
                 // ok
@@ -46,8 +46,8 @@ public class LoginCodeTest {
 
     @Test public void decodesASyntheticDesktopPayload() throws Exception {
         String json = "{\"v\":1,\"cookie\":\"sid=1\",\"token\":\"\",\"uid\":\"42\",\"name\":\"测试\"}";
-        String urlSafe = LoginCode.encode(json.getBytes("UTF-8"));
-        LoginCode.Session session = LoginCode.parse(urlSafe);
+        String urlSafe = cn.hongguo.tv.account.LoginCode.encode(json.getBytes("UTF-8"));
+        cn.hongguo.tv.account.LoginCode.Session session = cn.hongguo.tv.account.LoginCode.parse(urlSafe);
         assertEquals("sid=1", session.cookie);
         assertEquals("", session.token);
         assertEquals("42", session.uid);
@@ -60,7 +60,7 @@ public class LoginCodeTest {
         java.util.zip.GZIPOutputStream gzip = new java.util.zip.GZIPOutputStream(buffer);
         gzip.write(json.getBytes("UTF-8"));
         gzip.close();
-        LoginCode.Session session = LoginCode.parse(LoginCode.encode(buffer.toByteArray()));
+        cn.hongguo.tv.account.LoginCode.Session session = cn.hongguo.tv.account.LoginCode.parse(cn.hongguo.tv.account.LoginCode.encode(buffer.toByteArray()));
         assertEquals("sid=gzip", session.cookie);
         assertEquals("tok", session.token);
         assertEquals("7", session.uid);

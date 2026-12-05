@@ -1,4 +1,4 @@
-package cn.hongguo.phone.ui;
+package cn.hongguo.tv.account;
 
 import org.json.JSONObject;
 
@@ -9,15 +9,15 @@ import org.json.JSONObject;
  * 自带 Base64 编解码，不用 android.util.Base64（minSdk 24 下没有
  * java.util.Base64，而 android 的实现又不进 JVM 单测）。
  */
-final class LoginCode {
+public final class LoginCode {
 
     private static final char[] ALPHABET =
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".toCharArray();
 
     private LoginCode() {}
 
-    static final class Session {
-        final String cookie, token, uid, name;
+    public static final class Session {
+        public final String cookie, token, uid, name;
 
         Session(String cookie, String token, String uid, String name) {
             this.cookie = cookie == null ? "" : cookie;
@@ -26,13 +26,13 @@ final class LoginCode {
             this.name = name == null ? "" : name;
         }
 
-        boolean usable() {
+        public boolean usable() {
             return !cookie.isEmpty() || !token.isEmpty();
         }
     }
 
     /** 解析；格式不对时抛 IllegalArgumentException。 */
-    static Session parse(String typed) {
+    public static Session parse(String typed) {
         if (typed == null) throw new IllegalArgumentException("empty");
         String compact = typed.replaceAll("\\s+", "");
         if (compact.isEmpty()) throw new IllegalArgumentException("empty");

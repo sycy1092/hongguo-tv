@@ -128,6 +128,33 @@ public final class TrackPicker {
         return best;
     }
 
+    /**
+     * 白名单里没有可解轨道时，退回任意一条带地址的轨道，交给系统解码器试一次。
+     * 上游偶尔会给新编码（新版 bytevc2 之类），按名字判死太武断。
+     */
+    public static Track pickLenient(JSONObject model, int cap) throws Exception {
+        try {
+            return pick(model, cap);
+        } catch (NoDecodableTrackException whitelistMiss) {
+            JSONArray list = tracksOf(model);
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject row = list.optJSONObject(i);
+                if (row == null) continue;
+                JSONObject meta = row.optJSONObject("video_meta");
+                String def = meta == null ? row.optString("definition", "")
+                        : meta.optString("definition", "");
+                String codec = meta == null ? ""
+                        : meta.optString("codec_type", meta.optString("codec", ""));
+                Track candidate = build(row, meta, def, codec, 0, 0, 0);
+                if (candidate.mainUrl != null && !candidate.mainUrl.isEmpty()) {
+                    Log.i(TAG, "白名单外的编码，交给系统解码器 " + candidate);
+                    return candidate;
+                }
+            }
+            throw whitelistMiss;
+        }
+    }
+
     /** A minimal model row for tests and diagnostics; no Android codec APIs involved. */
     /** Signals that every upstream track is undecodable on this device. */
     public static final class NoDecodableTrackException extends IllegalStateException {

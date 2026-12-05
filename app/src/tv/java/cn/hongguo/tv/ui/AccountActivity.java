@@ -704,6 +704,24 @@ public class AccountActivity extends TvActivity {
             setStatus("没有内容");
             return;
         }
+        // 手机版「从电脑导入」给的是一串压缩码（HGV1）；旧版备份才是 JSON。两种都认。
+        if (!raw.startsWith("{")) {
+            try {
+                cn.hongguo.tv.account.LoginCode.Session session =
+                        cn.hongguo.tv.account.LoginCode.parse(raw);
+                if (!session.usable()) {
+                    setStatus("导入失败：这串码里没有登录态");
+                    return;
+                }
+                Account.save(this, session.cookie, session.token, session.uid, session.name, "");
+                setStatus("导入成功");
+                refresh();
+                library.sync(true);
+                return;
+            } catch (Throwable ignored) {
+                // 落到下面按 JSON 再试一次。
+            }
+        }
         try {
             JSONObject j = new JSONObject(raw);
             String cookie = j.optString("cookie", "");
@@ -719,7 +737,7 @@ public class AccountActivity extends TvActivity {
             refresh();
             library.sync(true);
         } catch (Throwable e) {
-            setStatus("导入失败：格式不对（应是以 { 开头的 JSON）");
+            setStatus("导入失败：格式不对（应是以 { 开头的 JSON 或电脑导出的登录码）");
         }
     }
 

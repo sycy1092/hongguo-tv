@@ -17,7 +17,14 @@ public abstract class TvActivity extends Activity {
         c.densityDpi=Math.max(160,Math.min(640,Math.round(Math.max(m.widthPixels,m.heightPixels)*160f/960f)));
         super.attachBaseContext(base.createConfigurationContext(c));
     }
-    @Override protected void onCreate(Bundle saved) {super.onCreate(saved);immersive();}
+    @Override protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        immersive();
+        // 每台设备自己领一台匿名身份（内容接口/取流都用它），只在本机第一次启动时联网一次。
+        if (cn.hongguo.tv.v5.DeviceRegistration.load(this) == null) {
+            cn.hongguo.tv.v5.DeviceRegistration.ensure(this);
+        }
+    }
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)immersive();}
     private int routedKey;
     @Override public boolean dispatchKeyEvent(KeyEvent event) {

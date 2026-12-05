@@ -243,9 +243,9 @@ public class LoginActivity extends Activity {
             status.setText("先把电脑上导出的登录码粘贴进来");
             return;
         }
-        final LoginCode.Session session;
+        final cn.hongguo.tv.account.LoginCode.Session session;
         try {
-            session = LoginCode.parse(typed);
+            session = cn.hongguo.tv.account.LoginCode.parse(typed);
         } catch (Exception error) {
             status.setText("登录码格式不对，重新从电脑复制一次");
             return;

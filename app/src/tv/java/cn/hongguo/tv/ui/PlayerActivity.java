@@ -444,7 +444,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                 }
                 TrackPicker.Track t;
                 try {
-                    t = TrackPicker.pick(vm, cap);
+                    t = TrackPicker.pickLenient(vm, cap);
                 } catch (TrackPicker.NoDecodableTrackException noTrack) {
                     // PC-client parity: when the model pins ByteVC2 tracks a TV
                     // cannot decode, re-request the official compatible
@@ -455,7 +455,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                             : Api.findVideoModel(compatible, ep.vid);
                     if (compatibleModel == null) compatibleModel = compatible;
                     if (compatibleModel == null) throw noTrack;
-                    t = TrackPicker.pick(compatibleModel, cap);
+                    t = TrackPicker.pickLenient(compatibleModel, cap);
                 }
                 final TrackPicker.Track selected = t;
                 Log.i(TAG, "第 " + ep.num + " 集 选中 " + selected);
@@ -484,7 +484,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                             public void onError(String message) {
                                 postLoad(request, () -> fail(message));
                             }
-                        }, () -> TrackPicker.pick(Api.findVideoModel(api.videoModel(ep.vid),ep.vid),cap));
+                        }, () -> TrackPicker.pickLenient(Api.findVideoModel(api.videoModel(ep.vid),ep.vid),cap));
                 }
             } catch (Throwable e) {
                 Log.e(TAG, "取流异常", e);
@@ -941,7 +941,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                 Ep episode = targetEpisodes.get(first);
                 JSONObject model = Api.findVideoModel(api.videoModel(episode.vid), episode.vid);
                 if (model == null) throw new java.io.IOException("下一季取流失败");
-                TrackPicker.Track track = TrackPicker.pick(model, cap);
+                TrackPicker.Track track = TrackPicker.pickLenient(model, cap);
                 SeasonTarget target = new SeasonTarget();
                 target.season = season; target.episodes = targetEpisodes; target.definition = track.definition;
                 target.cap = cap; target.firstIndex = first;
@@ -968,7 +968,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                             });
                         }
                         @Override public void onError(String message) { seasonTargetFailed(ticket, manual, season); }
-                    }, () -> TrackPicker.pick(Api.findVideoModel(api.videoModel(episode.vid),episode.vid),cap));
+                    }, () -> TrackPicker.pickLenient(Api.findVideoModel(api.videoModel(episode.vid),episode.vid),cap));
                 }
             } catch (Exception error) { seasonTargetFailed(ticket, manual, season); }
         }, manual ? "season-switch" : "season-prefetch").start();
