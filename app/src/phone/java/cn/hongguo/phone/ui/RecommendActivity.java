@@ -109,14 +109,10 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         titleView.setShadowLayer(6f, 0f, 2f, 0xCC000000);
         titleView.setPadding(PhoneUi.dp(this, 16), 0, PhoneUi.dp(this, 16), 0);
         FrameLayout.LayoutParams titleLp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        titleLp.bottomMargin = PhoneUi.dp(this, 78);
+        titleLp.bottomMargin = PhoneUi.dp(this, 28);
         box.addView(titleView, titleLp);
 
-        hintView = PhoneUi.text(this, "上滑下一部 · 下滑上一部 · 点画面进播放页", 11, 0xCCFFFFFF);
-        hintView.setGravity(Gravity.CENTER);
-        hintView.setBackgroundColor(0x55000000);
-        hintView.setPadding(0, PhoneUi.dp(this, 8), 0, PhoneUi.dp(this, 8));
-        box.addView(hintView, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        // 底部不再放手势提示条，画面保持干净。
 
         box.setOnTouchListener(new View.OnTouchListener() {
             float downY, downX;
