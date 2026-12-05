@@ -131,7 +131,14 @@ public class DiscoverActivity extends Activity {
         sortRow.removeAllViews();
         for (int i = 0; i < SORT_NAMES.length; i++) {
             final int index = i;
-            TextView tab = PhoneUi.button(this, SORT_NAMES[i], i == sort);
+            TextView tab = PhoneUi.text(this, SORT_NAMES[i], 13,
+                    i == sort ? 0xFF17181C : PhoneUi.TEXT);
+            tab.setPadding(PhoneUi.dp(this, 14), PhoneUi.dp(this, 6),
+                    PhoneUi.dp(this, 14), PhoneUi.dp(this, 6));
+            tab.setBackground(i == sort
+                    ? PhoneUi.rounded(PhoneUi.ACCENT, 16, this)
+                    : PhoneUi.rounded(PhoneUi.CARD, 16, 0x22FFFFFF, this));
+            tab.setClickable(true);
             tab.setOnClickListener(v -> {
                 if (sort == index) return;
                 sort = index;

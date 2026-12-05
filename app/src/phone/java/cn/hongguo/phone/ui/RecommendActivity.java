@@ -142,7 +142,28 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
                 return false;
             }
         });
-        setContentView(box);
+
+        LinearLayout root = PhoneUi.column(this);
+        root.setBackgroundColor(Color.BLACK);
+        root.addView(box, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(PhoneNav.bar(this, PhoneNav.RECOMMEND), new LinearLayout.LayoutParams(-1, -2));
+        setContentView(root);
+    }
+
+    /** 按视频宽高比在容器里留黑边居中（适应），横竖版都不拉伸。 */
+    private void applyAspect(int width, int height) {
+        if (width <= 0 || height <= 0 || surface == null || box == null) return;
+        int boxWidth = box.getWidth();
+        int boxHeight = box.getHeight();
+        if (boxWidth <= 0 || boxHeight <= 0) {
+            android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
+            boxWidth = metrics.widthPixels;
+            boxHeight = metrics.heightPixels;
+        }
+        float scale = Math.min((float) boxWidth / width, (float) boxHeight / height);
+        int scaledWidth = Math.round(width * scale);
+        int scaledHeight = Math.round(height * scale);
+        surface.setLayoutParams(new FrameLayout.LayoutParams(scaledWidth, scaledHeight, Gravity.CENTER));
     }
 
     private void loadPage() {
@@ -307,8 +328,10 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
             MediaPlayer mp = new MediaPlayer();
             mp.setDisplay(holder);
             mp.setDataSource(file.getAbsolutePath());
+            mp.setOnVideoSizeChangedListener((media, width, height) -> applyAspect(width, height));
             mp.setOnPreparedListener(media -> {
                 statusView.setVisibility(View.GONE);
+                applyAspect(media.getVideoWidth(), media.getVideoHeight());
                 media.start();
             });
             mp.setOnCompletionListener(media -> ui.post(this::next));

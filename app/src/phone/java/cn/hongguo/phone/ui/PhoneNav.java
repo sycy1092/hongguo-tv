@@ -16,12 +16,12 @@ import android.widget.TextView;
  */
 final class PhoneNav {
 
-    static final int DISCOVER = 0;
-    static final int RECOMMEND = 1;
+    static final int RECOMMEND = 0;
+    static final int DISCOVER = 1;
     static final int RANKINGS = 2;
     static final int MINE = 3;
 
-    private static final String[] LABELS = {"发现", "推荐", "排行榜", "我的"};
+    private static final String[] LABELS = {"推荐", "发现", "排行榜", "我的"};
 
     private PhoneNav() {}
 
