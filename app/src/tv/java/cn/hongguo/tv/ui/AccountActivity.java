@@ -68,10 +68,14 @@ public class AccountActivity extends TvActivity {
     private TextView qrExpiryView;
     private TextView qrRefreshBtn;
     private TextView qrCancelBtn;
-    private QrLoginManager qrLogin;
+    // 二维码会话挂在进程上，不跟着 Activity 走：扫码时电视常被切走，
+    // Activity 可能被回收重建，会话一销毁就等于换了一张新码，手机确认的是旧码。
+    private static QrLoginManager qrShared;
+    private static QrLoginManager.State qrSharedState;
+    private static long qrSharedGeneration;
+    private static java.lang.ref.WeakReference<AccountActivity> qrOwner;
     private boolean qrMode;
     private boolean foreground;
-    private long qrUiGeneration;
     private String qrAttemptId = "";
     private String qrStatus = "cancelled";
     private long qrExpiresAt;
@@ -313,7 +317,7 @@ public class AccountActivity extends TvActivity {
         wireLoginFocus();
         if (scan) {
             qrRefreshBtn.requestFocus();
-            if (foreground && qrLogin == null) startQrLogin();
+            if (foreground && qrShared == null) startQrLogin();
         } else smsModeBtn.requestFocus();
         refreshSmsButtons();
     }
@@ -360,16 +364,34 @@ public class AccountActivity extends TvActivity {
 
     private void startQrLogin() {
         if (!foreground || !qrMode || isDestroyed() || Account.load(this).loggedIn()) return;
-        stopQrLogin();
+        closeQrSession();
         qrStatus = "loading";
         qrStatusView.setText("正在生成二维码…");
         qrPlaceholder.setText("正在生成二维码…");
         qrExpiryView.setText("");
-        final long generation = ++qrUiGeneration;
-        qrLogin = new QrLoginManager(account, state -> runOnUiThread(() -> {
-            if (!isDestroyed() && qrMode && generation == qrUiGeneration) renderQrState(state);
-        }));
-        qrLogin.start();
+        final long generation = ++qrSharedGeneration;
+        qrLog("start generation=" + generation);
+        qrShared = new QrLoginManager(account, state -> {
+            qrSharedState = state;
+            AccountActivity owner = qrOwner == null ? null : qrOwner.get();
+            if (owner == null) return;
+            owner.runOnUiThread(() -> {
+                if (!owner.isDestroyed() && owner.qrMode && generation == qrSharedGeneration)
+                    owner.renderQrState(state);
+            });
+        });
+        qrShared.start();
+    }
+
+    /** 回到前台/重建后：有旧会话就把同一张码接着画，没有才生成新的。 */
+    private void restoreQrSession() {
+        if (!qrMode || isDestroyed() || Account.load(this).loggedIn()) return;
+        qrLog("restore shared=" + (qrShared != null));
+        if (qrShared != null && qrSharedState != null && !isQrTerminal(qrSharedState.status)) {
+            renderQrState(qrSharedState);
+            return;
+        }
+        if (qrShared == null) startQrLogin();
     }
 
     private void renderQrState(QrLoginManager.State state) {
@@ -377,6 +399,7 @@ public class AccountActivity extends TvActivity {
         qrAttemptId = state.id;
         boolean wasVerifying = "verifying".equals(qrStatus);
         qrStatus = state.status;
+        qrLog("render");
         qrStatusView.setText(state.message);
         qrExpiresAt = state.expiresAt;
         qrExpiryView.removeCallbacks(qrExpiryTick);
@@ -431,14 +454,34 @@ public class AccountActivity extends TvActivity {
     }
 
     private void stopQrLogin() {
-        qrUiGeneration++;
-        QrLoginManager previous = qrLogin;
-        qrLogin = null;
-        if (previous != null) { previous.cancel(); previous.close(); }
+        closeQrSession();
         if (qrExpiryView != null) qrExpiryView.removeCallbacks(qrExpiryTick);
         qrAttemptId = "";
         qrExpiresAt = 0;
         clearQrImage();
+    }
+
+    /** DEBUG：把二维码会话的关键事件写到文件，方便定位「扫码后被换码」。 */
+    private void qrLog(String event) {
+        if (!cn.hongguo.tv.BuildConfig.DEBUG) return;
+        try (java.io.FileWriter writer = new java.io.FileWriter(
+                new java.io.File(getExternalFilesDir(null), "tv-qr.log"), true)) {
+            writer.write(System.currentTimeMillis() + " " + event
+                    + " status=" + qrStatus
+                    + " id=" + (qrAttemptId.isEmpty() ? "-" : qrAttemptId.substring(0, Math.min(8, qrAttemptId.length())))
+                    + "\n");
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 真正结束会话：用户刷新/取消、过期、登录成功、页面被关掉时用。 */
+    private void closeQrSession() {
+        qrSharedGeneration++;
+        QrLoginManager previous = qrShared;
+        qrLog("close");
+        qrShared = null;
+        qrSharedState = null;
+        if (previous != null) { previous.cancel(); previous.close(); }
     }
 
     private void cancelQrFromUi() {
@@ -1556,7 +1599,8 @@ public class AccountActivity extends TvActivity {
         if(loginForm!=null)refresh();
         refreshSmsButtons();
         // 回前台只恢复轮询，不要重新生成二维码：手机上确认的是旧码，换码就永远对不上。
-        if(qrMode && !Account.load(this).loggedIn() && qrLogin==null && !isQrTerminal(qrStatus))startQrLogin();
+        qrOwner = new java.lang.ref.WeakReference<>(this);
+        restoreQrSession();
         if(library!=null){library.observe(libraryUpdated);library.sync(false);}
         if (updateHandoff.resume(this) == cn.hongguo.tv.update.ApkInstaller.InstallResult.FAILED) {
             setStatus("无法安装更新，请重新检查更新。");
@@ -1567,7 +1611,7 @@ public class AccountActivity extends TvActivity {
     // 否则手机扫的旧码作废、界面换成新码，看起来就是「提示登录成功后二维码刷新了」。
     @Override protected void onPause(){foreground=false;invalidateSmsAttempt();clearKeypad();if(library!=null)library.unobserve(libraryUpdated);super.onPause();}
     @Override protected void onStop(){super.onStop();}
-    @Override protected void onDestroy(){stopQrLogin();if(library!=null)library.unobserve(libraryUpdated);super.onDestroy();}
+    @Override protected void onDestroy(){if(isFinishing())stopQrLogin();qrOwner=null;if(library!=null)library.unobserve(libraryUpdated);super.onDestroy();}
 
     @Override protected boolean routeHorizontalFocusFromInput(EditText input) {
         return input == mobileInput || input == codeInput;
