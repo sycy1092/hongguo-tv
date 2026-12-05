@@ -37,6 +37,18 @@ public final class V5Client {
 
     /** 取一集的 video_model；失败抛 IOException。 */
     public static JSONObject videoModel(Context context, String vid, File trace) throws IOException {
+        try {
+            return attempt(context, vid, trace);
+        } catch (IOException first) {
+            // 会话可能已经失效（上游常见表现：http 200 + 空 body）。丢掉 token 重建一次再试。
+            V5Session.append(trace, "v5 retry after " + first.getMessage() + "\n");
+            token = null;
+            ladon = 0;
+            return attempt(context, vid, trace);
+        }
+    }
+
+    private static JSONObject attempt(Context context, String vid, File trace) throws IOException {
         if (!prepare(context)) throw new IOException("v5 素材不可用");
         // 首次播放前先给自己领一台匿名设备。
         DeviceRegistration.Identity identity = DeviceRegistration.ensure(context);
