@@ -568,11 +568,11 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             previewSeason = null;
             previewSeasonId = null;
             previewEpisodes = null;
-            showEpisodePicker();
+            refreshPicker();
             return;
         }
         if (season.series.seriesId.equals(previewSeasonId) && previewEpisodes != null) {
-            showEpisodePicker();
+            refreshPicker();
             return;
         }
         statusView.setVisibility(View.VISIBLE);
@@ -592,7 +592,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     previewSeason = season;
                     previewSeasonId = season.series.seriesId;
                     previewEpisodes = list;
-                    showEpisodePicker();
+                    refreshPicker();
                 });
             } catch (Exception error) {
                 ui.post(() -> {
@@ -836,7 +836,14 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             params.height = Math.round(getResources().getDisplayMetrics().heightPixels * 0.62f);
             window.setAttributes(params);
         }
-        dialog.setOnDismissListener(d -> { pickerDialog = null; scheduleHide(); });
+        dialog.setOnDismissListener(d -> {
+            pickerDialog = null;
+            // 面板关掉就把预览态清干净，下次打开回到当前播放季。
+            previewSeason = null;
+            previewSeasonId = null;
+            previewEpisodes = null;
+            scheduleHide();
+        });
     }
 
     /** 面板内容可以原地重建：切季时不关闭弹窗，避免"收起又弹出"的闪动。 */
@@ -869,8 +876,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             LinearLayout chips = PhoneUi.row(this);
             chips.setPadding(0, PhoneUi.dp(this, 10), PhoneUi.dp(this, 4), 0);
             for (cn.hongguo.tv.cache.SeasonRepository.Season season : seasons) {
-                boolean active = season.series.seriesId.equals(seriesId)
-                        || (previewSeasonId != null && season.series.seriesId.equals(previewSeasonId));
+                String highlighted = previewSeasonId != null ? previewSeasonId : seriesId;
+                boolean active = season.series.seriesId.equals(highlighted);
                 TextView chip = PhoneUi.text(this, "第" + season.number + "季", 12,
                         active ? 0xFF17181C : PhoneUi.TEXT);
                 chip.setGravity(Gravity.CENTER);
@@ -881,8 +888,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                         ? PhoneUi.rounded(PhoneUi.ACCENT, 8, this)
                         : PhoneUi.rounded(PhoneUi.CARD, 8, 0x22FFFFFF, this));
                 chip.setOnClickListener(v -> {
-                    dialog.dismiss();
-                    // 只切换「正在查看的季」，绝不因为点了季 tab 就开播。
+                    // 弹窗不关，原地切到这一季的集数；点具体某一集才开播。
                     previewSeason(season);
                 });
                 LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-2, -2);
