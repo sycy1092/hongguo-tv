@@ -104,7 +104,9 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         box.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         // 剧名压在画面上（底部渐变区域），不占头部空间。
-        titleView = PhoneUi.title(this, "", 20);
+        titleView = PhoneUi.title(this, "", 16);
+        titleView.setMaxLines(2);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titleView.setTextColor(0xFFFFFFFF);
         titleView.setShadowLayer(6f, 0f, 2f, 0xCC000000);
         titleView.setPadding(PhoneUi.dp(this, 16), 0, PhoneUi.dp(this, 16), 0);
