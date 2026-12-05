@@ -841,7 +841,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             LinearLayout chips = PhoneUi.row(this);
             chips.setPadding(0, PhoneUi.dp(this, 10), PhoneUi.dp(this, 4), 0);
             for (cn.hongguo.tv.cache.SeasonRepository.Season season : seasons) {
-                boolean active = season.series.seriesId.equals(seriesId);
+                boolean active = season.series.seriesId.equals(seriesId)
+                        || (previewSeasonId != null && season.series.seriesId.equals(previewSeasonId));
                 TextView chip = PhoneUi.text(this, "第" + season.number + "季", 12,
                         active ? 0xFF17181C : PhoneUi.TEXT);
                 chip.setGravity(Gravity.CENTER);
@@ -976,9 +977,12 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     episodes.addAll(list);
                     int target = 0;
                     if (wanted > 0) {
+                        boolean matched = false;
                         for (int i = 0; i < episodes.size(); i++) {
-                            if (episodes.get(i).num == wanted) { target = i; break; }
+                            if (episodes.get(i).num == wanted) { target = i; matched = true; break; }
                         }
+                        // 集号不连续/不是从 1 开始时，按「第 N 条」兜底，别默默回到第 1 集。
+                        if (!matched) target = Math.max(0, Math.min(wanted - 1, episodes.size() - 1));
                     }
                     index = Math.max(0, Math.min(target, episodes.size() - 1));
                     automaticAdvance = auto;
