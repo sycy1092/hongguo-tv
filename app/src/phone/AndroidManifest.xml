@@ -18,8 +18,9 @@
         android:theme="@style/PhoneTheme"
         tools:replace="android:theme">
 
+        <!-- 发现页做首页：推荐流先隐藏，避免一进就自动连续取流触发限流。 -->
         <activity
-            android:name="cn.hongguo.phone.ui.RecommendActivity"
+            android:name="cn.hongguo.phone.ui.DiscoverActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTask"
@@ -31,7 +32,7 @@
         </activity>
 
         <activity
-            android:name="cn.hongguo.phone.ui.DiscoverActivity"
+            android:name="cn.hongguo.phone.ui.RecommendActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false"
             android:launchMode="singleTask"

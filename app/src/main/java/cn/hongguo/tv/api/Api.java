@@ -335,7 +335,7 @@ public final class Api {
      * @param offset  上次返回的 offset，首次传 0
      */
     /** 每次请求现读：首次启动注册完设备后，不需要重建 Api 也能用上新身份。 */
-'    /** 每次请求现读：注册可能晚于 Api 构造，快照会让请求一直带旧身份。 */
+    /** 每次请求现读：注册可能晚于 Api 构造，快照会让请求一直带旧身份。 */
     private String currentIid() {
         cn.hongguo.tv.v5.DeviceRegistration.Identity registered =
                 cn.hongguo.tv.v5.DeviceRegistration.load(context);
@@ -352,7 +352,7 @@ public final class Api {
         return cached == null ? DEV_CDID : cached;
     }
 
-    private String currentDeviceId() {'
+    private String currentDeviceId() {
         // 和 iid 用同一套身份：本机注册的优先，别再混用随包旧 id。
         cn.hongguo.tv.v5.DeviceRegistration.Identity registered =
                 cn.hongguo.tv.v5.DeviceRegistration.load(context);

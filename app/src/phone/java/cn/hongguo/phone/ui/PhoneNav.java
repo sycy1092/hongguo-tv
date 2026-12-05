@@ -11,21 +11,25 @@ import android.widget.TextView;
 /**
  * 底部导航：发现 / 排行榜 / 我的。
  *
- * 三个页面各自是独立 Activity（没引 AndroidX，不搞 Fragment），切换时直接
+ * 三个页面各自是独立 Activity（没引 AndroidX，不搭 Fragment），切换时直接
  * startActivity + finish 当前页，栈里始终只留一个页面，返回键就是退出应用。
+ *
+ * 推荐流暂时下线：它一进就自动连续取流，容易触发上游限流；入口先藏起来，
+ * 需要时从代码里打开 RecommendActivity 仍可进入。
  */
 final class PhoneNav {
 
-    static final int RECOMMEND = 0;
-    static final int DISCOVER = 1;
-    static final int RANKINGS = 2;
-    static final int MINE = 3;
+    /** 推荐页暂时不在导航里露面，传这个值表示「没有选中项」。 */
+    static final int RECOMMEND = -1;
+    static final int DISCOVER = 0;
+    static final int RANKINGS = 1;
+    static final int MINE = 2;
 
-    private static final String[] LABELS = {"推荐", "发现", "排行榜", "我的"};
+    private static final String[] LABELS = {"发现", "排行榜", "我的"};
 
     private PhoneNav() {}
 
-    /** 生成底部导航条，current 传当前页，点别的页会切过去。 */
+    /** 生成底部导航条，current 传当前页，点别的项会切过去。 */
     static LinearLayout bar(Activity activity, int current) {
         LinearLayout row = PhoneUi.row(activity);
         row.setBackgroundColor(0xFF14171D);
@@ -60,9 +64,9 @@ final class PhoneNav {
     private static void open(Activity activity, int target) {
         Class<?> page = target == RANKINGS ? RankingsActivity.class
                 : target == MINE ? MineActivity.class
-                : target == RECOMMEND ? RecommendActivity.class : DiscoverActivity.class;
+                : DiscoverActivity.class;
         Intent intent = new Intent(activity, page);
-        // 顶层只留一个页面：新页面起来后关掉当前页，避免栈里堆一串。
+        // 顶层只留一个页面：新页面起来后关掉当前页，避免栈里堆一个。
         intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
         activity.startActivity(intent);
         activity.finish();
