@@ -283,16 +283,19 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         speedBtn.setPadding(PhoneUi.dp(this, 5), PhoneUi.dp(this, 3),
                 PhoneUi.dp(this, 5), PhoneUi.dp(this, 3));
         speedBtn.setBackground(PhoneUi.rounded(PhoneUi.CARD, 8, 0x33FFFFFF, this));
+        speedBtn.setGravity(Gravity.CENTER);
         speedBtn.setOnClickListener(v -> cycleSpeed());
         qualityBtn = PhoneUi.text(this, qualityLabel(), 10, PhoneUi.ACCENT);
         qualityBtn.setPadding(PhoneUi.dp(this, 6), PhoneUi.dp(this, 3),
                 PhoneUi.dp(this, 6), PhoneUi.dp(this, 3));
         qualityBtn.setBackground(PhoneUi.rounded(PhoneUi.CARD, 8, 0x33FFFFFF, this));
+        qualityBtn.setGravity(Gravity.CENTER);
         qualityBtn.setOnClickListener(v -> showQualityPicker());
         modeBtn = PhoneUi.text(this, fillScreen ? "铺满" : "适应", 10, PhoneUi.ACCENT);
         modeBtn.setPadding(PhoneUi.dp(this, 5), PhoneUi.dp(this, 3),
                 PhoneUi.dp(this, 5), PhoneUi.dp(this, 3));
         modeBtn.setBackground(PhoneUi.rounded(PhoneUi.CARD, 8, 0x33FFFFFF, this));
+        modeBtn.setGravity(Gravity.CENTER);
         modeBtn.setOnClickListener(v -> toggleFillMode());
         bottomBar.addView(progressRow);
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -332,8 +335,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         buttonRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         // 倍速、画质、画面模式都放这一行，进度条那条只留时间轴。
         buttonRow.addView(speedBtn, chipParams(0));
-        buttonRow.addView(qualityBtn, chipParams(5));
-        buttonRow.addView(modeBtn, chipParams(5));
+        buttonRow.addView(qualityBtn, chipParams(8));
+        buttonRow.addView(modeBtn, chipParams(8));
         // 横版片源才有全屏按钮：竖屏片源本来就铺满，用不上。
         fullscreenBtn = iconButton(R.drawable.ic_fullscreen, false);
         fullscreenBtn.setVisibility(View.GONE);
@@ -345,7 +348,10 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         ImageView picker = iconButton(R.drawable.ic_list, false);
         picker.setContentDescription("选集");
         picker.setOnClickListener(v -> showEpisodePicker());
-        buttonRow.addView(picker);
+        LinearLayout.LayoutParams pickerLp = new LinearLayout.LayoutParams(iconSize(), rowHeight());
+        pickerLp.leftMargin = PhoneUi.dp(this, 8);
+        pickerLp.rightMargin = PhoneUi.dp(this, 10);
+        buttonRow.addView(picker, pickerLp);
         bottomBar.addView(buttonRow);
 
         videoBox.addView(bottomBar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
@@ -469,7 +475,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     seasons = value == null ? new ArrayList<>() : value;
-                    seasonsLoaded = true;
+                    // 读失败就别把「已加载」钉死，下次打开选集还能再试一次。
+                    seasonsLoaded = value != null && !value.isEmpty();
                     seasonIndex = Math.max(1, seasonIndexOf(seriesId));
                     if (statusView.getText().toString().startsWith("正在读取全部季")) {
                         statusView.setVisibility(View.GONE);
@@ -604,8 +611,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         return found > 0 ? found : Math.max(1, seasonIndex);
     }
 
-    /** 换季：先把这个地址的进度存好，再换剧集列表并从第 position 集开播。 */
-    private void switchSeason(SeasonRepository.Season season, int position, boolean auto) {
+    /** 换季：先把这个地址的进度存好，再换剧集列表。position 是集号（0 = 按该季历史进度）。 */
+    private void switchSeason(SeasonRepository.Season season, int episodeNumber, boolean auto) {
         if (season == null) return;
         statusView.setVisibility(View.VISIBLE);
         statusView.setText("正在打开第 " + season.number + " 季…");
@@ -613,6 +620,10 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             try {
                 JSONArray raw = Api.parseEpisodes(api.episodes(season.series.seriesId), season.series.seriesId);
                 final List<Episode> list = parseList(raw);
+                // 手动切季要接着这一季上次看到的地方；自动连播才从第 1 集开始。
+                final int wanted = episodeNumber > 0
+                        ? episodeNumber
+                        : auto ? 0 : PhoneProgress.lastEpisode(this, season.series.seriesId);
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     if (list.isEmpty()) {
@@ -625,7 +636,13 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     seasonIndex = season.number;
                     episodes.clear();
                     episodes.addAll(list);
-                    index = Math.max(0, Math.min(position, episodes.size() - 1));
+                    int target = 0;
+                    if (wanted > 0) {
+                        for (int i = 0; i < episodes.size(); i++) {
+                            if (episodes.get(i).num == wanted) { target = i; break; }
+                        }
+                    }
+                    index = Math.max(0, Math.min(target, episodes.size() - 1));
                     automaticAdvance = auto;
                     updateTitle();
                     play(index);
