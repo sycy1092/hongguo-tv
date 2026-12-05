@@ -74,6 +74,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     private TextView titleView;
     private TextView timeView;
     private TextView qualityView;
+    private TextView speedView;
     /** 收藏按钮：显示当前是否已收藏，点击切换。 */
     private TextView favView;
     /** 当前剧是否在云端书架里；未登录或还没查过时为 false。 */
@@ -332,6 +333,25 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         qlp.setMargins(dp(16), 0, 0, 0);
         infoRow.addView(qualityView, qlp);
+
+        // 倍速按钮：和清晰度一样只响应触摸，点一下切下一档，不弹页面。
+        speedView = new TextView(this);
+        speedView.setTextColor(Color.WHITE);
+        speedView.setTextSize(13);
+        speedView.setPadding(dp(10), dp(4), dp(10), dp(4));
+        speedView.setFocusable(false);
+        speedView.setFocusableInTouchMode(false);
+        GradientDrawable sbg = new GradientDrawable();
+        sbg.setCornerRadius(dp(10));
+        sbg.setColor(0xDD263750);
+        speedView.setBackground(sbg);
+        speedView.setOnClickListener(v -> cycleSpeed());
+        LinearLayout.LayoutParams slp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp2.setMargins(dp(10), 0, 0, 0);
+        infoRow.addView(speedView, slp2);
+        updateSpeedLabel();
 
         TextView episodeView = overlayAction("选集", this::showEpisodePicker);
         LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
@@ -1148,7 +1168,12 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         speedIndex = (speedIndex + 1) % SPEEDS.length;
         getPreferences(0).edit().putInt("speed",speedIndex).apply();
         applySpeed();
+        updateSpeedLabel();
         setStatus("倍速 " + trimSpeed() + "×");
+    }
+
+    private void updateSpeedLabel() {
+        if (speedView != null) speedView.setText("倍速 " + trimSpeed() + "×");
     }
 
     // ------------------------------------------------------------ 收藏
@@ -1274,7 +1299,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         if (!playbackUiActive()) return;
         if(playbackMenu!=null&&playbackMenu.isShowing())return;
         String[] items={"选集 · 当前第 "+episodes.get(index).num+" 集","全部季","清晰度 · "+(actualDefinition.isEmpty()?CAP_NAMES[capIndex]:actualDefinition),"倍速 · "+trimSpeed()+"×","画面 · "+MODE_NAMES[aspectMode],autoplay?"关闭自动连播":"开启自动连播",favorited?"取消追剧":"加入追剧"};
-        playbackMenu=new android.app.AlertDialog.Builder(this).setTitle("播放设置").setItems(items,(d,which)->{switch(which){case 0:showEpisodePicker();break;case 1:showSeasonPicker();break;case 2:showQualityPicker();break;case 3:showSpeedPicker();break;case 4:cycleAspect();break;case 5:toggleAutoplay();break;case 6:toggleFavorite();break;}}).setNegativeButton("返回播放",null).show();
+        playbackMenu=new android.app.AlertDialog.Builder(this).setTitle("播放设置").setItems(items,(d,which)->{switch(which){case 0:showEpisodePicker();break;case 1:showSeasonPicker();break;case 2:showQualityPicker();break;case 3:cycleSpeed();break;case 4:cycleAspect();break;case 5:toggleAutoplay();break;case 6:toggleFavorite();break;}}).setNegativeButton("返回播放",null).show();
     }
 
     /** 清晰度选择：直接列出可用档位，不用循环猜。 */
