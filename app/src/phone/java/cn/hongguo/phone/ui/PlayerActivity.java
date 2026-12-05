@@ -922,11 +922,17 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     ? PhoneUi.rounded(PhoneUi.ACCENT, 8, this)
                     : PhoneUi.rounded(PhoneUi.CARD, 8, 0x22FFFFFF, this));
             cellView.setOnClickListener(v -> {
-                dialog.dismiss();
+                // 选集后不关面板：列表跟着切到这一季并高亮刚点的这一集。
                 if (previewing && previewSeason != null) {
-                    switchSeason(previewSeason, view.get(position).num, false);
+                    SeasonRepository.Season target = previewSeason;
+                    int episodeNumber = view.get(position).num;
+                    previewSeason = null;
+                    previewSeasonId = null;
+                    previewEpisodes = null;
+                    switchSeason(target, episodeNumber, false);
                 } else {
                     play(position);
+                    refreshPicker();
                 }
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(cell, -2);
@@ -1008,6 +1014,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     automaticAdvance = auto;
                     updateTitle();
                     play(index);
+                    // 面板还开着就地刷新：切到新季并高亮刚选的那一集。
+                    refreshPicker();
                 });
             } catch (Exception error) {
                 Log.w(TAG, "换季失败", error);
