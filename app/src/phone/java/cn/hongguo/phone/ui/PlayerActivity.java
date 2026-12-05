@@ -39,6 +39,7 @@ import cn.hongguo.tv.api.Api;
 import cn.hongguo.tv.cache.LibraryRepository;
 import cn.hongguo.tv.ui.ImageLoader;
 import cn.hongguo.tv.cache.MediaCache;
+import cn.hongguo.tv.cache.SeasonRepository;
 
 import cn.hongguo.tv.media.EpisodePreparer;
 import cn.hongguo.tv.media.PreparationCancellation;
@@ -121,7 +122,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private String currentDefinition = "";
     private final Runnable hideControls = () -> setControlsVisible(false);
     /** 多季信息：点选集或本季播完才去查，查不到就按单季处理。 */
-    private List<SeasonCatalog.Season> seasons;
+    private List<cn.hongguo.tv.cache.SeasonRepository.Season> seasons;
     private int seasonIndex = 1;
     private boolean seasonsLoaded;
     /** 切季时旧进度已经手动存过，play() 不要再用新 seriesId 存一次。 */
@@ -452,13 +453,19 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             statusView.setVisibility(View.VISIBLE);
             statusView.setText("正在读取全部季…");
             new Thread(() -> {
-                List<SeasonCatalog.Season> found = null;
+                List<SeasonRepository.Season> found = null;
                 try {
-                    found = SeasonCatalog.overview(api, seriesId, seriesTitle);
+                    SeasonRepository repository = new SeasonRepository(api);
+                    try {
+                        found = repository.overview(seriesId).items;
+                    } catch (Exception official) {
+                        // 官方季身份读不到时按标题家族兜底，和电视端同一条链路。
+                        found = repository.overviewByTitle(seriesId, seriesTitle).items;
+                    }
                 } catch (Exception error) {
                     Log.w(TAG, "读取季信息失败", error);
                 }
-                final List<SeasonCatalog.Season> value = found;
+                final List<SeasonRepository.Season> value = found;
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     seasons = value == null ? new ArrayList<>() : value;
@@ -491,18 +498,18 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             bar.setHorizontalScrollBarEnabled(false);
             LinearLayout chips = PhoneUi.row(this);
             chips.setPadding(0, PhoneUi.dp(this, 10), 0, 0);
-            for (SeasonCatalog.Season season : seasons) {
-                TextView chip = PhoneUi.text(this, "第" + season.index + "季", 12,
-                        season.seriesId.equals(seriesId) ? 0xFF17181C : PhoneUi.TEXT);
+            for (cn.hongguo.tv.cache.SeasonRepository.Season season : seasons) {
+                TextView chip = PhoneUi.text(this, "第" + season.number + "季", 12,
+                        season.series.seriesId.equals(seriesId) ? 0xFF17181C : PhoneUi.TEXT);
                 chip.setGravity(Gravity.CENTER);
                 chip.setPadding(PhoneUi.dp(this, 12), PhoneUi.dp(this, 6),
                         PhoneUi.dp(this, 12), PhoneUi.dp(this, 6));
-                chip.setBackground(season.seriesId.equals(seriesId)
+                chip.setBackground(season.series.seriesId.equals(seriesId)
                         ? PhoneUi.rounded(PhoneUi.ACCENT, 8, this)
                         : PhoneUi.rounded(PhoneUi.CARD, 8, 0x22FFFFFF, this));
                 chip.setOnClickListener(v -> {
                     dialog.dismiss();
-                    if (season.seriesId.equals(seriesId)) {
+                    if (season.series.seriesId.equals(seriesId)) {
                         showEpisodePicker();
                     } else {
                         switchSeason(season, 0, false);
@@ -567,8 +574,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     private int currentSeasonSize() {
         if (seasons != null) {
-            for (SeasonCatalog.Season season : seasons) {
-                if (season.seriesId.equals(seriesId) && season.count > 0) return season.count;
+            for (cn.hongguo.tv.cache.SeasonRepository.Season season : seasons) {
+                if (season.series.seriesId.equals(seriesId) && season.series.episodeCount > 0) return season.series.episodeCount;
             }
         }
         return episodes.size();
@@ -584,8 +591,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     private int seasonIndexOf(String id) {
         if (seasons != null) {
-            for (SeasonCatalog.Season season : seasons) {
-                if (season.seriesId.equals(id)) return season.index;
+            for (cn.hongguo.tv.cache.SeasonRepository.Season season : seasons) {
+                if (season.series.seriesId.equals(id)) return season.number;
             }
         }
         return -1;
@@ -598,24 +605,24 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     /** 换季：先把这个地址的进度存好，再换剧集列表并从第 position 集开播。 */
-    private void switchSeason(SeasonCatalog.Season season, int position, boolean auto) {
+    private void switchSeason(SeasonRepository.Season season, int position, boolean auto) {
         if (season == null) return;
         statusView.setVisibility(View.VISIBLE);
-        statusView.setText("正在打开第 " + season.index + " 季…");
+        statusView.setText("正在打开第 " + season.number + " 季…");
         new Thread(() -> {
             try {
-                JSONArray raw = Api.parseEpisodes(api.episodes(season.seriesId), season.seriesId);
+                JSONArray raw = Api.parseEpisodes(api.episodes(season.series.seriesId), season.series.seriesId);
                 final List<Episode> list = parseList(raw);
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     if (list.isEmpty()) {
-                        statusView.setText("第 " + season.index + " 季没有可播的集");
+                        statusView.setText("第 " + season.number + " 季没有可播的集");
                         return;
                     }
                     saveProgress();
                     skipNextSave = true;
-                    seriesId = season.seriesId;
-                    seasonIndex = season.index;
+                    seriesId = season.series.seriesId;
+                    seasonIndex = season.number;
                     episodes.clear();
                     episodes.addAll(list);
                     index = Math.max(0, Math.min(position, episodes.size() - 1));
@@ -627,7 +634,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 Log.w(TAG, "换季失败", error);
                 final String message = error.getMessage();
                 ui.post(() -> statusView.setText(message == null || message.isEmpty()
-                        ? "第 " + season.index + " 季打开失败" : message));
+                        ? "第 " + season.number + " 季打开失败" : message));
             }
         }, "phone-season-open").start();
     }
@@ -1159,19 +1166,24 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         statusView.setText("本季已播完，正在找下一季…");
         setPlayPauseIcon(false);
         new Thread(() -> {
-            List<SeasonCatalog.Season> found = null;
+            List<SeasonRepository.Season> found = null;
             try {
-                found = SeasonCatalog.overview(api, seriesId, seriesTitle);
+                SeasonRepository repository = new SeasonRepository(api);
+                try {
+                    found = repository.overview(seriesId).items;
+                } catch (Exception official) {
+                    found = repository.overviewByTitle(seriesId, seriesTitle).items;
+                }
             } catch (Exception error) {
                 Log.w(TAG, "查下一季失败", error);
             }
-            final List<SeasonCatalog.Season> value = found;
+            final List<SeasonRepository.Season> value = found;
             ui.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                SeasonCatalog.Season next = null;
+                SeasonRepository.Season next = null;
                 if (value != null) {
-                    for (SeasonCatalog.Season season : value) {
-                        if (season.index > currentSeasonNumber() && !season.seriesId.equals(seriesId)) {
+                    for (SeasonRepository.Season season : value) {
+                        if (season.number > currentSeasonNumber() && !season.series.seriesId.equals(seriesId)) {
                             next = season;
                             break;
                         }

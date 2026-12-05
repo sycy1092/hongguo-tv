@@ -196,12 +196,11 @@ public class SeasonRepositoryTest {
         assertNotNull(result.next); assertEquals(NEXT, result.next.series.seriesId);
         assertEquals(3, source.detailCalls.get()); assertEquals(Arrays.asList(NEXT), source.requestedIds.get(2));
     }
-    @Test public void matchingSeasonSupplementFailureIsNotCached() throws Exception {
+    @Test public void matchingSeasonSupplementFailureStillListsTheSeason() throws Exception {
         Fixture source = partialBatchFixture(); source.missingSingleId = NEXT;
-        SeasonRepository repo = repository(source, new long[]{1}, 128);
-        try { repo.overview(CURRENT); fail(); } catch (IOException expected) { }
-        source.missingSingleId = null;
-        assertEquals(111, repo.overview(CURRENT).next.series.episodeCount); assertEquals(6, source.detailCalls.get());
+        SeasonRepository.Overview partial = repository(source, new long[]{1}, 128).overview(CURRENT);
+        // 补详情失败不再整体报错：这一季照列，只是身份不全，不敢自动跳过去。
+        assertEquals(2, partial.items.size()); assertNull(partial.next);
     }
     @Test public void metadataOnlyBatchMayAlsoOmitOfficialAlbumAndSeasonIndex() throws Exception {
         Fixture source = partialBatchFixture();

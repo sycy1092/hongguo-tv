@@ -69,7 +69,115 @@ public class MainActivity extends TvActivity {
         buildUi();load(false);loadThemes();autoCheckUpdate();
         cn.hongguo.tv.update.ApkInstaller.cleanOld(this);
         if(cn.hongguo.tv.BuildConfig.DEBUG){android.util.DisplayMetrics metrics=getResources().getDisplayMetrics();Log.i("HgQA","density="+metrics.density+" scaled="+metrics.scaledDensity+" fontScale="+getResources().getConfiguration().fontScale);}
+        if(cn.hongguo.tv.BuildConfig.DEBUG) openSeriesProbe();
+    }
 
+    /** 临时：adb 直接指定剧集开播，方便在多季剧上验季切换。 */
+    private void openSeriesProbe(){
+        String id=getIntent()==null?null:getIntent().getStringExtra("openSeries");
+        if(id==null||id.isEmpty()) return;
+        final String title=getIntent().getStringExtra("openTitle");
+        new Thread(()->{
+            try{
+                Api.Series series=new Api.Series();
+                series.seriesId=id;
+                series.title=title==null?"":title;
+                SeriesEpisodes rows=SeriesEpisodes.load(api::episodes, series);
+                final Intent intent=SeriesEpisodes.playback(this, series, rows.rows, 1, 0);
+                if(intent!=null) runOnUiThread(()->startActivity(intent));
+            }catch(Exception error){Log.w("HgQA","openSeriesProbe failed",error);}
+            try{
+                java.io.File log=new java.io.File(getExternalFilesDir(null),"tv-season.log");
+                StringBuilder text=new StringBuilder();
+                cn.hongguo.tv.cache.SeasonRepository repo=new cn.hongguo.tv.cache.SeasonRepository(api);
+                cn.hongguo.tv.cache.SeasonRepository.Overview overview;
+                try{overview=repo.overview(id);}
+                catch(Exception official){overview=repo.overviewByTitle(id,title==null?"":title);}
+                text.append("status=").append(overview.status).append(" items=").append(overview.items.size()).append('\n');
+                cn.hongguo.tv.v5.DeviceRegistration.Identity device=cn.hongguo.tv.v5.DeviceRegistration.load(this);
+                if(device==null){
+                    try{
+                        device=cn.hongguo.tv.v5.DeviceRegistration.ensure(this);
+                        text.append("ensure ").append(device==null?"failed":("ok "+device.deviceId)).append('\n');
+                    }catch(Exception registerError){
+                        text.append("ensure failed: ").append(registerError).append('\n');
+                    }
+                }
+                text.append("device=").append(device==null?"<none>":device.deviceId).append('\n');                if(device==null){
+                    try{
+                        cn.hongguo.tv.v5.DeviceRegistration.Identity fresh=cn.hongguo.tv.v5.DeviceRegistration.register(this);
+                        text.append("register ok ").append(fresh.deviceId).append('\n');
+                    }catch(Exception registerError){
+                        text.append("register failed: ").append(registerError).append('\n');
+                    }
+                }
+
+                text.append("signer=").append(cn.hongguo.tv.sign.RequestSigner.isReady())
+                        .append(' ').append(cn.hongguo.tv.sign.RequestSigner.failureReason()).append('\n');
+                String probeTitle=title==null?"":title;
+                int cut=probeTitle.indexOf(':');
+                if(cut<=0) cut=probeTitle.indexOf('\uFF1A');
+                String prefix=cut>2?probeTitle.substring(0,cut):probeTitle;
+                try{
+                    java.util.List<Api.Series> hits=api.seasonSearch(prefix);
+                    text.append("search ").append(prefix).append(" n=").append(hits==null?-1:hits.size()).append('\n');
+                    if(hits!=null) for(int i=0;i<Math.min(hits.size(),12);i++)
+                        text.append("  hit ").append(hits.get(i).seriesId).append(' ').append(hits.get(i).title).append('\n');
+                    if(hits!=null){
+                        java.util.List<String> ids=new java.util.ArrayList<>();
+                        for(Api.Series hit:hits){
+                            if(hit==null) continue;
+                            String t=hit.title==null?"":hit.title;
+                            if(t.contains("末日序列逃生")||t.contains("屠诡车队")) ids.add(hit.seriesId);
+                            if(ids.size()>=8) break;
+                        }
+                        java.util.Map<String,cn.hongguo.tv.api.SeasonMatcher.Metadata> details=api.seasonDetails(ids);
+                        if(details!=null){
+                            cn.hongguo.tv.api.SeasonMatcher.Metadata currentMeta=details.get(id);
+                            for(java.util.Map.Entry<String,cn.hongguo.tv.api.SeasonMatcher.Metadata> e:details.entrySet()){
+                                if(currentMeta==null||e.getValue()==null||e.getKey().equals(id)) continue;
+                                text.append("  match ").append(e.getKey()).append(" -> ")
+                                        .append(cn.hongguo.tv.api.SeasonMatcher.matchNumber(currentMeta,e.getValue()))
+                                        .append('\n');
+                            }
+                        }
+                        if(details!=null) for(java.util.Map.Entry<String,cn.hongguo.tv.api.SeasonMatcher.Metadata> e:details.entrySet()){
+                            cn.hongguo.tv.api.SeasonMatcher.Metadata m=e.getValue();
+                            if(m==null) continue;
+                            text.append("  meta ").append(e.getKey())
+                                    .append(" idx=").append(m.seasonIndex)
+                                    .append(" multi=").append(m.multiSeason)
+                                    .append(" official=").append(m.official())
+                                    .append(" album=").append(m.relatedAlbumId)
+                                    .append(" kind=").append(m.contentType)
+                                    .append(" ai=").append(m.aiUsageType)
+                                    .append(" actors=").append(m.actors)
+                                    .append(" eps=").append(m.series.episodeCount)
+                                    .append(" title=").append(m.series.title).append('\n');
+                            cn.hongguo.tv.api.SeasonMatcher.Title parsedTitle=
+                                    cn.hongguo.tv.api.SeasonMatcher.parseTitle(m.series.title);
+                            text.append("    parse idx=").append(parsedTitle.index)
+                                    .append(" safe=").append(parsedTitle.safe)
+                                    .append(" explicit=").append(parsedTitle.explicit)
+                                    .append(" base=").append(parsedTitle.base).append('\n');
+                        }
+                    }
+                }catch(Exception searchError){
+                    text.append("search failed: ").append(searchError.getMessage()).append('\n');
+                }
+                for(cn.hongguo.tv.cache.SeasonRepository.Season season:overview.items)
+                    text.append("S").append(season.number).append(' ').append(season.series.seriesId)
+                            .append(' ').append(season.series.title).append(" first=").append(season.firstEpisode).append('\n');
+                try(java.io.FileWriter writer=new java.io.FileWriter(log,false)){writer.write(text.toString());}
+            }catch(Exception error){
+                Log.w("HgQA","season probe failed",error);
+                try(java.io.FileWriter writer=new java.io.FileWriter(
+                        new java.io.File(getExternalFilesDir(null),"tv-season.log"),false)){
+                    writer.write("failed: "+error.getClass().getSimpleName()+": "+error.getMessage()+"\n");
+                    for(StackTraceElement line:error.getStackTrace()) writer.write("  at "+line+"\n");
+                }catch(Exception ignored){}
+            }
+        },"probe-open").start();
     }
 
     private void buildUi(){

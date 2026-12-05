@@ -53,7 +53,7 @@ public final class Api {
     private final Http.Signer signerAdapter;
     private final String iid;
     private final String cdid;
-    private final String deviceId;
+
     private final Context context;
 
     public Api(Context context) {
@@ -79,7 +79,7 @@ public final class Api {
         }
         this.iid = iid;
         this.cdid = cdid;
-        this.deviceId = cn.hongguo.tv.account.DeviceIdentity.load(this.context)[0];
+
     }
 
     /** 读 assets/device.json，返回 {iid, cdid}；读不到或字段缺失返回 null。 */
@@ -134,7 +134,7 @@ public final class Api {
         q.put("update_version_code", "74332");
         q.put("iid", iid);
         q.put("cdid", cdid);
-        q.put("device_id", deviceId);
+        q.put("device_id", currentDeviceId());
         return q;
     }
 
@@ -325,6 +325,11 @@ public final class Api {
      * @param session 上次返回的 session，首次传 ""
      * @param offset  上次返回的 offset，首次传 0
      */
+    /** 每次请求现读：首次启动注册完设备后，不需要重建 Api 也能用上新身份。 */
+    private String currentDeviceId() {
+        return cn.hongguo.tv.account.DeviceIdentity.load(context)[0];
+    }
+
     public FeedPage feed(String session, int offset) throws IOException {
         Map<String, String> q = new LinkedHashMap<>();
         q.put("tab_type", "26");

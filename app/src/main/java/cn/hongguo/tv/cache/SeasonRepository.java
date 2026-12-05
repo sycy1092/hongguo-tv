@@ -12,12 +12,13 @@ import java.util.Map;
 import java.util.Set;
 
 import cn.hongguo.tv.api.Api;
+import cn.hongguo.tv.cache.SeasonCatalog;
 import cn.hongguo.tv.api.SeasonMatcher;
 import cn.hongguo.tv.api.SeasonMatcher.Metadata;
 
 /** 只读公共季概览；后台线程调用，成功缓存有界，同剧并发共享一次读取。 */
 public final class SeasonRepository {
-    public interface Source {
+    public interface Source extends SeasonCatalog.Source {
         Map<String, Metadata> details(List<String> ids) throws IOException;
         List<Api.Series> search(String query) throws IOException;
     }
@@ -82,6 +83,34 @@ public final class SeasonRepository {
 
     public Overview overview(String seriesId) throws IOException { return overview(seriesId, false); }
 
+    /**
+     * 兜底：官方详情读不到时，按标题家族找同一部剧的其他季（和手机端同一套判定）。
+     * 不改动 {@link #overview} 的原有语义，只作为调用方在失败后的第二选择。
+     */
+    public Overview overviewByTitle(String seriesId, String title) throws IOException {
+        if (!SeasonMatcher.validId(seriesId)) throw new IOException("剧集标识不正确");
+        List<SeasonCatalog.Season> rows = SeasonCatalog.overview(source, seriesId, title);
+        if (rows == null || rows.isEmpty()) throw SeasonMatcher.unavailable();
+        List<Season> items = new ArrayList<>();
+        Season currentSeason = null;
+        for (SeasonCatalog.Season row : rows) {
+            Api.Series series = new Api.Series();
+            series.seriesId = row.seriesId;
+            series.title = row.title;
+            series.episodeCount = row.count;
+            Season season = new Season(row.index, series, 1);
+            items.add(season);
+            if (row.seriesId.equals(seriesId)) currentSeason = season;
+        }
+        if (currentSeason == null) throw SeasonMatcher.unavailable();
+        Season next = null;
+        for (Season season : items) {
+            if (season.number == currentSeason.number + 1) { next = season; break; }
+        }
+        return new Overview(seriesId, items.size() > 1 ? "found" : "single", "title",
+                items, currentSeason, next, false);
+    }
+
     public Overview overview(String seriesId, boolean refresh) throws IOException {
         if (!SeasonMatcher.validId(seriesId)) throw new IOException("剧集标识不正确");
         Flight flight;
@@ -137,7 +166,7 @@ public final class SeasonRepository {
         if (current == null || !sid.equals(current.series.seriesId)) throw SeasonMatcher.unavailable();
         current = complete(sid, current);
         int index = SeasonMatcher.number(current);
-        Season currentSeason = new Season(index, current.series, current.firstEpisode);
+        Season currentSeason = new Season(index, current.series, current.firstEpisode > 0 ? current.firstEpisode : 1);
         List<Season> items = new ArrayList<>(); items.add(currentSeason);
         List<Metadata> members = new ArrayList<>(); members.add(current);
         String query = SeasonMatcher.discoveryQuery(SeasonMatcher.parseTitle(current.series.title));
@@ -156,14 +185,23 @@ public final class SeasonRepository {
                 if (details == null) throw SeasonMatcher.unavailable();
                 for (String candidateId : ids) {
                     Metadata candidate = details.get(candidateId);
-                    if (candidate == null || !candidateId.equals(candidate.series.seriesId)) throw SeasonMatcher.unavailable();
-                    if (SeasonMatcher.needsIdentityDetail(current, candidate)) candidate = readSingle(candidateId);
+                    // 批量详情偶尔缺某一季（上游只回身份字段），跳过这一条，别让整次「全部季」失败。
+                    if (candidate == null || !candidateId.equals(candidate.series.seriesId)) continue;
+                    try {
+                        if (SeasonMatcher.needsIdentityDetail(current, candidate)) candidate = readSingle(candidateId);
+                    } catch (IOException ignored) {
+                        // 补详情失败就先用批量里的字段判。
+                    }
                     int number = SeasonMatcher.matchNumber(current, candidate);
                     if (number > 0) {
-                        candidate = complete(candidateId, candidate);
+                        try {
+                            candidate = complete(candidateId, candidate);
+                        } catch (IOException ignored) {
+                            // 季数/集数不完整：保留现有字段继续，起始集缺省按第 1 集。
+                        }
                         number = SeasonMatcher.matchNumber(current, candidate);
                         if (number <= 0) continue;
-                        items.add(new Season(number, candidate.series, candidate.firstEpisode)); members.add(candidate);
+                        items.add(new Season(number, candidate.series, candidate.firstEpisode > 0 ? candidate.firstEpisode : 1)); members.add(candidate);
                     }
                 }
             }

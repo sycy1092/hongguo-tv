@@ -16,6 +16,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import cn.hongguo.tv.api.Api;
+import cn.hongguo.tv.cache.SeasonCatalog;
 
 /**
  * 发现页：分类 + 排序的两列海报流，滚到底自动续页。
@@ -268,12 +269,19 @@ public class DiscoverActivity extends Activity {
                 }
                 if (!found.isEmpty()) {
                     cn.hongguo.tv.api.Api.Series first = found.get(0);
-                    java.util.List<SeasonCatalog.Season> seasons =
-                            SeasonCatalog.overview(api, first.seriesId, first.title);
+                    cn.hongguo.tv.cache.SeasonRepository repository =
+                            new cn.hongguo.tv.cache.SeasonRepository(api);
+                    java.util.List<cn.hongguo.tv.cache.SeasonRepository.Season> seasons;
+                    try {
+                        seasons = repository.overview(first.seriesId).items;
+                    } catch (Exception official) {
+                        seasons = repository.overviewByTitle(first.seriesId, first.title).items;
+                    }
                     cn.hongguo.tv.v5.V5Session.append(out, "overview=" + seasons.size() + " seasons\n");
-                    for (SeasonCatalog.Season season : seasons) {
-                        cn.hongguo.tv.v5.V5Session.append(out, "  S" + season.index + " " + season.seriesId
-                                + " " + season.title + " count=" + season.count + "\n");
+                    for (cn.hongguo.tv.cache.SeasonRepository.Season season : seasons) {
+                        cn.hongguo.tv.v5.V5Session.append(out, "  S" + season.number + " "
+                                + season.series.seriesId + " " + season.series.title
+                                + " count=" + season.series.episodeCount + "\n");
                     }
                 }
             } catch (Throwable error) {

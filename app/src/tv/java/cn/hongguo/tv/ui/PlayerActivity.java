@@ -826,9 +826,17 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         overviewError = "";
         updateSeasonLabel();
         final SeasonPlaybackCoordinator.Ticket ticket = seasonPlayback.ticket();
+        final String seasonTitle = seriesTitle == null ? "" : seriesTitle;
         new Thread(() -> {
             try {
-                SeasonRepository.Overview result = seasons.overview(ticket.seriesId, refresh);
+                SeasonRepository.Overview fetched;
+                try {
+                    fetched = seasons.overview(ticket.seriesId, refresh);
+                } catch (Exception official) {
+                    // 官方详情读不到时按标题家族再找一次，别让「全部季」直接报错。
+                    fetched = seasons.overviewByTitle(ticket.seriesId, seasonTitle);
+                }
+                final SeasonRepository.Overview result = fetched;
                 ui.post(() -> {
                     if (!currentSeasonWork(ticket)) return;
                     overviewBusy = false;
@@ -1282,8 +1290,81 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     }
     private void showEpisodePicker(){
         if (!playbackUiActive() || episodePicker != null && episodePicker.isShowing()) return;
-        String[] labels=new String[episodes.size()];for(int i=0;i<labels.length;i++)labels[i]="第 "+episodes.get(i).num+" 集";
-        episodePicker=new android.app.AlertDialog.Builder(this).setTitle("选集").setSingleChoiceItems(labels,index,(d,which)->{d.dismiss();requestedStartPosition=0;play(which);}).setNegativeButton("返回播放",null).show();
+        showOverlay();
+        int columns = 12;
+        int gap = TvUi.dp(this, 8);
+        LinearLayout panel = TvUi.column(this);
+        panel.setBackground(TvFocus.round(this, 16, TvUi.SURFACE, 0xFF2E3E55, 1));
+        panel.setPadding(TvUi.dp(this, 20), TvUi.dp(this, 16), TvUi.dp(this, 20), TvUi.dp(this, 16));
+        LinearLayout head = TvUi.row(this);
+        TextView title = TvUi.heading(this, "选集 · 共 " + episodes.size() + " 集", 20);
+        head.addView(title, new LinearLayout.LayoutParams(0, TvUi.dp(this, 40), 1));
+        TextView current = TvUi.text(this, "正在看第 " + episodes.get(index).num + " 集", 14, TvUi.DIM);
+        current.setPadding(0, 0, TvUi.dp(this, 16), 0);
+        head.addView(current);
+        head.addView(TvUi.button(this, "返回播放", false, () -> { if (episodePicker != null) episodePicker.dismiss(); }),
+                new LinearLayout.LayoutParams(TvUi.dp(this, 132), TvUi.dp(this, 40)));
+        panel.addView(head);
+
+        android.widget.ScrollView scroller = new android.widget.ScrollView(this);
+        scroller.setFocusable(false);
+        scroller.setClipToPadding(false);
+        LinearLayout grid = TvUi.column(this);
+        grid.setPadding(0, TvUi.dp(this, 12), 0, 0);
+        LinearLayout row = null;
+        final TextView[] currentCell = new TextView[1];
+        for (int i = 0; i < episodes.size(); i++) {
+            if (i % columns == 0) {
+                row = TvUi.row(this);
+                row.setPadding(0, 0, 0, gap);
+                grid.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            }
+            final int position = i;
+            boolean active = i == index;
+            TextView cell = TvUi.text(this, String.valueOf(episodes.get(i).num), 16, active ? TvUi.BG : TvUi.TEXT);
+            cell.setGravity(Gravity.CENTER);
+            cell.setFocusable(true);
+            cell.setFocusableInTouchMode(true);
+            cell.setClickable(true);
+            cell.setMinHeight(TvUi.dp(this, 44));
+            cell.setBackground(TvFocus.stateBg(this, 8,
+                    active ? TvUi.ACCENT : 0xFF1E2B3F,
+                    active ? 0xFFFBE5BE : 0xFF34445D,
+                    active ? TvUi.ACCENT : 0xFF2A3A52,
+                    0xFFFFE8BA));
+            cell.setOnClickListener(v -> {
+                if (episodePicker != null) episodePicker.dismiss();
+                requestedStartPosition = 0;
+                play(position);
+            });
+            if (active) currentCell[0] = cell;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i % columns != 0) lp.leftMargin = gap;
+            row.addView(cell, lp);
+        }
+        scroller.addView(grid, new android.widget.ScrollView.LayoutParams(-1, -2));
+        panel.addView(scroller, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        episodePicker = new android.app.AlertDialog.Builder(this).setView(panel).create();
+        episodePicker.show();
+        android.view.Window window = episodePicker.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            android.view.WindowManager.LayoutParams params = window.getAttributes();
+            params.dimAmount = 0.6f;
+            params.gravity = Gravity.CENTER;
+            params.width = Math.round(getResources().getDisplayMetrics().widthPixels * 0.84f);
+            params.height = Math.round(getResources().getDisplayMetrics().heightPixels * 0.76f);
+            window.setAttributes(params);
+        }
+        if (currentCell[0] != null) {
+            final TextView target = currentCell[0];
+            scroller.post(() -> {
+                target.requestFocus();
+                scroller.scrollTo(0, Math.max(0, target.getTop() - TvUi.dp(this, 80)));
+            });
+        }
     }
 
     private void togglePause() {
