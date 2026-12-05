@@ -475,6 +475,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private static final java.util.Map<String, List<SeasonRepository.Season>> seasonMemory =
             new java.util.concurrent.ConcurrentHashMap<>();
     /** 选集面板里正在查看的那一季（可能不是正在播放的季）。 */
+    private Dialog pickerDialog;
     private SeasonRepository.Season previewSeason;
     private String previewSeasonId;
     private List<Episode> previewEpisodes;
@@ -547,6 +548,15 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             writeSeasonCache(seriesId, best);
         }
         return best;
+    }
+
+    /** 原地刷新选集面板内容；弹窗没开才重新打开。 */
+    private void refreshPicker() {
+        if (pickerDialog != null && pickerDialog.isShowing()) {
+            pickerDialog.setContentView(buildPickerPanel(pickerDialog));
+        } else {
+            showEpisodePicker();
+        }
     }
 
     /** 选集面板里点季 tab：只切换到「查看」这一季，不播放。 */
@@ -799,7 +809,6 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     seasons = value == null ? new ArrayList<>() : value;
-                    // 读失败就别把「已加载」钉死，下次打开选集还能再试一次。
                     seasonsLoaded = value != null && !value.isEmpty();
                     seasonIndex = Math.max(1, seasonIndexOf(seriesId));
                     if (statusView.getText().toString().startsWith("正在读取全部季")) {
@@ -813,6 +822,25 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
         Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setContentView(buildPickerPanel(dialog));
+        pickerDialog = dialog;
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.dimAmount = 0.55f;
+            params.gravity = Gravity.BOTTOM;
+            params.width = WindowManager.LayoutParams.MATCH_PARENT;
+            params.height = Math.round(getResources().getDisplayMetrics().heightPixels * 0.62f);
+            window.setAttributes(params);
+        }
+        dialog.setOnDismissListener(d -> { pickerDialog = null; scheduleHide(); });
+    }
+
+    /** 面板内容可以原地重建：切季时不关闭弹窗，避免"收起又弹出"的闪动。 */
+    private LinearLayout buildPickerPanel(final Dialog dialog) {
         LinearLayout panel = PhoneUi.column(this);
         panel.setBackground(PhoneUi.rounded(0xFF191C22, 16, 0xFF2A2E36, this));
         panel.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 14),
@@ -901,21 +929,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         }
         scroller.addView(grid, new ScrollView.LayoutParams(-1, -2));
         panel.addView(scroller, new LinearLayout.LayoutParams(-1, 0, 1));
-
-        dialog.setContentView(panel);
-        dialog.show();
-        Window window = dialog.getWindow();
-        if (window != null) {
-            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            WindowManager.LayoutParams params = window.getAttributes();
-            params.dimAmount = 0.55f;
-            params.gravity = Gravity.BOTTOM;
-            params.width = WindowManager.LayoutParams.MATCH_PARENT;
-            params.height = Math.round(getResources().getDisplayMetrics().heightPixels * 0.62f);
-            window.setAttributes(params);
-        }
-        dialog.setOnDismissListener(d -> scheduleHide());
+        return panel;
     }
 
     private int currentSeasonSize() {
