@@ -99,7 +99,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     private FrameLayout videoBox;
     private LinearLayout topBar, bottomBar;
-    private TextView statusView, timeView, titleView, favoriteBtn;
+    private TextView statusView, timeView, titleView, favoriteBtn, badgeView;
     private ImageView playPause, fullscreenBtn;
     private SeekBar seekBar;
     private boolean dragging;
@@ -264,6 +264,19 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         favoriteBtn.setOnClickListener(v -> toggleFavorite());
         topBar.addView(favoriteBtn);
         videoBox.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+
+        // 常驻角标：控制条收起后也能知道在看哪部剧、第几集。
+        badgeView = PhoneUi.text(this, "", 12, 0xE6FFFFFF);
+        badgeView.setSingleLine(true);
+        badgeView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        int badgeWidth = Math.round(PhoneUi.screenWidth(this) * 0.74f);
+        badgeView.setMaxWidth(badgeWidth);
+        badgeView.setPadding(PhoneUi.dp(this, 10), PhoneUi.dp(this, 4),
+                PhoneUi.dp(this, 10), PhoneUi.dp(this, 4));
+        badgeView.setBackground(PhoneUi.rounded(0x66000000, 10, this));
+        FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.LEFT);
+        badgeLp.setMargins(PhoneUi.dp(this, 12), PhoneUi.dp(this, 12), PhoneUi.dp(this, 12), 0);
+        videoBox.addView(badgeView, badgeLp);
 
         // 底部：进度 + 上一集/播放/下一集/选集。
         bottomBar = PhoneUi.column(this);
@@ -436,11 +449,15 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         String label = seriesTitle == null ? "" : seriesTitle;
         if (seasonIndex > 1) label = label + " 第" + seasonIndex + "季";
         titleView.setText(label + " ›   第 " + num + " 集");
+        if (badgeView != null) {
+            badgeView.setText(label.isEmpty() ? "第 " + num + " 集" : label + " · 第 " + num + " 集");
+        }
     }
 
     private void setControlsVisible(boolean visible) {
         if (topBar == null || bottomBar == null) return;
         topBar.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (badgeView != null) badgeView.setVisibility(visible ? View.GONE : View.VISIBLE);
         bottomBar.setVisibility(visible ? View.VISIBLE : View.GONE);
         if (visible) scheduleHide();
         else ui.removeCallbacks(hideControls);
