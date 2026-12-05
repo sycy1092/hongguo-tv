@@ -552,6 +552,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     /** 选集面板里点季 tab：只切换到「查看」这一季，不播放。 */
     private void previewSeason(SeasonRepository.Season season) {
         if (season == null) return;
+        seasonLog("previewSeason n=" + season.number + " sid=" + season.series.seriesId
+                + " current=" + seriesId);
         if (season.series.seriesId.equals(seriesId)) {
             previewSeason = null;
             previewSeasonId = null;
@@ -820,6 +822,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         final List<Episode> view = previewEpisodes != null && previewSeasonId != null
                 && !previewSeasonId.equals(seriesId) ? previewEpisodes : episodes;
         final boolean previewing = view != episodes;
+        seasonLog("picker view=" + view.size() + " previewing=" + previewing
+                + " previewSid=" + previewSeasonId);
         final int viewIndex = previewing ? -1 : index;
 
         TextView heading = PhoneUi.title(this, "选集 · 共 " + (previewing ? view.size() : currentSeasonSize()) + " 集", 16);
