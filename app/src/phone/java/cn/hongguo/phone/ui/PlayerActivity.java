@@ -528,7 +528,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     + " kind=" + current.contentType + " actors=" + current.actors.size());
             if (query.isEmpty()) { seasonLog("detail: query empty"); return out; }
             List<Api.Series> hits = api.seasonSearch(query);
-            seasonLog("detail: search [" + query + "] hits=" + (hits == null ? -1 : hits.size()));
+            seasonLog("detail: search [" + query + "] hits=" + (hits == null ? -1 : hits.size())
+                    + " diag=" + cn.hongguo.tv.api.SeasonSearch.lastDiagnostics);
             // 长标题（剧名+副标题）搜索会被泛化，召回一堆别家剧；再拿分隔符前的前缀补一轮。
             String shortened = cn.hongguo.tv.api.SeasonMatcher.discoveryQuery(currentTitle);
             if (!shortened.isEmpty() && !shortened.equals(query)) {

@@ -14,6 +14,8 @@ import java.util.Set;
 /** 搜索分页与候选解析的只读边界，便于在无网络 JVM 中验证官方数据形状。 */
 public final class SeasonSearch {
     public interface Source { JSONObject load(Map<String, String> query) throws IOException; }
+    /** 最近一次搜索的形态，写进诊断文件用（手机看不到 logcat）。 */
+    public static volatile String lastDiagnostics = "";
     private SeasonSearch() { }
 
     public static List<Api.Series> find(String query, Source source) throws IOException {
@@ -22,7 +24,7 @@ public final class SeasonSearch {
         String offset = "0", passback = "", searchId = "";
         for (int page = 0; page < 12; page++) {
             Map<String, String> q = new LinkedHashMap<>();
-            q.put("query", query); q.put("tab_name", "feed"); q.put("search_source", "1");
+            q.put("query", query); q.put("tab_name", "feed"); q.put("tab_type", "29"); q.put("search_source", "1");
             q.put("offset", offset); q.put("count", "0"); q.put("use_correct", "false");
             if (!passback.isEmpty()) q.put("passback", passback);
             if (!searchId.isEmpty()) q.put("search_id", searchId);
@@ -33,7 +35,21 @@ public final class SeasonSearch {
             JSONArray tabs = raw.optJSONArray("search_tabs");
             if (tabs == null) throw SeasonMatcher.unavailable();
             if (tabs.length() == 0) break;
-            JSONObject tab = tabs.optJSONObject(0);
+            // 桌面端只取「剧集」tab（tab_type=29），综合 tab(11) 里全是别家剧的推荐位。
+            JSONObject tab = null;
+            StringBuilder seenTabs = new StringBuilder();
+            for (int i = 0; i < tabs.length(); i++) {
+                JSONObject candidate = tabs.optJSONObject(i);
+                if (candidate == null) continue;
+                String type = candidate.optString("tab_type", "");
+                if (seenTabs.length() > 0) seenTabs.append(',');
+                seenTabs.append(type);
+                if ("29".equals(type)) { tab = candidate; break; }
+            }
+            lastDiagnostics = "tabs=[" + seenTabs + "] picked=" + (tab != null)
+                    + " rows=" + (tab == null ? -1 : (tab.optJSONArray("data") == null ? -1 : tab.optJSONArray("data").length()))
+                    + " hasMore=" + (tab != null && tab.optBoolean("has_more", false));
+            if (tab == null) tab = tabs.optJSONObject(0);
             JSONArray rows = tab == null ? null : tab.optJSONArray("data");
             if (rows == null) throw SeasonMatcher.unavailable();
             for (int i = 0; i < rows.length() && out.size() < 120; i++) {
