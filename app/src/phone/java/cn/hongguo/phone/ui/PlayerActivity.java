@@ -468,6 +468,101 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         if (player != null && player.isPlaying()) ui.postDelayed(hideControls, CONTROLS_IDLE_MS);
     }
 
+    /**
+     * 季列表：官方仓库 → 逐季拉单剧详情补全 → 标题兜底，取到季数最多的那一份。
+     * 批量详情经常缺官方字段，逐季拉一次才能按 album + season_index 把每一季都认出来。
+     */
+    private List<SeasonRepository.Season> loadSeasons() {
+        List<SeasonRepository.Season> best = new java.util.ArrayList<>();
+        SeasonRepository repository = new SeasonRepository(api);
+        try {
+            best = repository.overview(seriesId).items;
+        } catch (Exception error) {
+            Log.w(TAG, "官方季信息失败", error);
+        }
+        if (best.size() <= 1) {
+            List<SeasonRepository.Season> detailed = loadSeasonsByDetail();
+            if (detailed.size() > best.size()) best = detailed;
+        }
+        if (best.size() <= 1) {
+            try {
+                List<SeasonRepository.Season> byTitle =
+                        repository.overviewByTitle(seriesId, seriesTitle).items;
+                if (byTitle.size() > best.size()) best = byTitle;
+            } catch (Exception error) {
+                Log.w(TAG, "标题季兜底失败", error);
+            }
+        }
+        return best;
+    }
+
+    /** 逐季拉单剧详情补齐官方字段，再按季号收进列表。 */
+    private List<SeasonRepository.Season> loadSeasonsByDetail() {
+        List<SeasonRepository.Season> out = new java.util.ArrayList<>();
+        try {
+            cn.hongguo.tv.api.SeasonMatcher.Metadata current = singleMetadata(seriesId);
+            if (current == null) return out;
+            cn.hongguo.tv.api.SeasonMatcher.Title currentTitle =
+                    cn.hongguo.tv.api.SeasonMatcher.parseTitle(current.series.title);
+            String query = currentTitle.base.isEmpty()
+                    ? cn.hongguo.tv.api.SeasonMatcher.discoveryQuery(currentTitle)
+                    : currentTitle.base;
+            if (query.isEmpty()) return out;
+            List<Api.Series> hits = api.seasonSearch(query);
+            if (hits == null) return out;
+            java.util.Map<Integer, SeasonRepository.Season> found = new java.util.LinkedHashMap<>();
+            for (Api.Series hit : hits) {
+                if (hit == null || hit.seriesId == null || hit.seriesId.isEmpty()) continue;
+                if (found.size() >= 40) break;
+                try {
+                    cn.hongguo.tv.api.SeasonMatcher.Metadata meta = hit.seriesId.equals(seriesId)
+                            ? current : singleMetadata(hit.seriesId);
+                    if (meta == null) continue;
+                    int number = cn.hongguo.tv.api.SeasonMatcher.matchNumber(current, meta);
+                    if (number <= 0) {
+                        cn.hongguo.tv.api.SeasonMatcher.Title row =
+                                cn.hongguo.tv.api.SeasonMatcher.parseTitle(meta.series.title);
+                        if (row.index > 0 && titleKey(row.base).equals(titleKey(currentTitle.base))) {
+                            number = row.index;
+                        }
+                    }
+                    if (number <= 0 || found.containsKey(number)) continue;
+                    found.put(number, SeasonRepository.Season.of(number, meta.series,
+                            meta.firstEpisode > 0 ? meta.firstEpisode : 1));
+                } catch (Exception ignored) {
+                }
+            }
+            out.addAll(found.values());
+            java.util.Collections.sort(out, (a, b) -> Integer.compare(a.number, b.number));
+        } catch (Exception error) {
+            Log.w(TAG, "逐季补全失败", error);
+        }
+        return out;
+    }
+
+    private cn.hongguo.tv.api.SeasonMatcher.Metadata singleMetadata(String sid) {
+        try {
+            java.util.Map<String, cn.hongguo.tv.api.SeasonMatcher.Metadata> one =
+                    api.seasonDetails(java.util.Collections.singletonList(sid));
+            return one == null ? null : one.get(sid);
+        } catch (Exception error) {
+            return null;
+        }
+    }
+
+    /** 标题家族键：忽略标点空白，只留文字数字。 */
+    private static String titleKey(String value) {
+        if (value == null) return "";
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (Character.isLetterOrDigit(c) || (c >= 0x4E00 && c <= 0x9FFF)) {
+                out.append(Character.toLowerCase(c));
+            }
+        }
+        return out.toString();
+    }
+
     /** 选集弹窗：底部升起的网格，多季时先选季，再选集。 */
     private void showEpisodePicker() {
         if (episodes.isEmpty()) return;
@@ -476,18 +571,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             statusView.setVisibility(View.VISIBLE);
             statusView.setText("正在读取全部季…");
             new Thread(() -> {
-                List<SeasonRepository.Season> found = null;
-                try {
-                    SeasonRepository repository = new SeasonRepository(api);
-                    try {
-                        found = repository.overview(seriesId).items;
-                    } catch (Exception official) {
-                        // 官方季身份读不到时按标题家族兜底，和电视端同一条链路。
-                        found = repository.overviewByTitle(seriesId, seriesTitle).items;
-                    }
-                } catch (Exception error) {
-                    Log.w(TAG, "读取季信息失败", error);
-                }
+                List<SeasonRepository.Season> found = loadSeasons();
                 final List<SeasonRepository.Season> value = found;
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
@@ -1204,17 +1288,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         statusView.setText("本季已播完，正在找下一季…");
         setPlayPauseIcon(false);
         new Thread(() -> {
-            List<SeasonRepository.Season> found = null;
-            try {
-                SeasonRepository repository = new SeasonRepository(api);
-                try {
-                    found = repository.overview(seriesId).items;
-                } catch (Exception official) {
-                    found = repository.overviewByTitle(seriesId, seriesTitle).items;
-                }
-            } catch (Exception error) {
-                Log.w(TAG, "查下一季失败", error);
-            }
+            List<SeasonRepository.Season> found = loadSeasons();
             final List<SeasonRepository.Season> value = found;
             ui.post(() -> {
                 if (isFinishing() || isDestroyed()) return;

@@ -57,6 +57,10 @@ public final class SeasonRepository {
             this.number = number; this.series = SeasonMatcher.copySeries(series);
             this.firstEpisode = firstEpisode;
         }
+        /** 给调用方自己拼季列表用（比如按标题补全时），保持和仓库返回的对象同类型。 */
+        public static Season of(int number, Api.Series series, int firstEpisode) {
+            return new Season(number, series, firstEpisode);
+        }
         private Season copy() { return new Season(number, series, firstEpisode); }
     }
 
