@@ -42,7 +42,8 @@ import cn.hongguo.tv.media.TrackPicker;
 public final class RecommendActivity extends Activity implements SurfaceHolder.Callback {
 
     private static final String TAG = "HgRecommend";
-    private static final int AHEAD_PREFETCH = 5;
+    /** 预缓存窗口：始终铺满当前位置之后的这么多条推荐。 */
+    private static final int PREFETCH_WINDOW = 5;
 
     private final List<Api.Series> items = new ArrayList<>();
     private final Map<String, List<Integer>> episodeNums = new LinkedHashMap<>();
@@ -167,20 +168,54 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
     }
 
     private void loadPage() {
-        if (loading || !hasMore) return;
+        if (loading) return;
         loading = true;
         final String useSession = session;
         final int useOffset = offset;
         new Thread(() -> {
             try {
-                Api.FeedPage page = api.feed(useSession, useOffset);
+                // 上游一页固定 6 条，这里像桌面端那样连翻几页凑够一批，
+                // 只要游标还在前进就继续，不能只看 has_more。
+                java.util.Set<String> seen = new java.util.HashSet<>();
+                for (Api.Series item : items) seen.add(item.seriesId);
+                List<Api.Series> fetched = new ArrayList<>();
+                String currentSession = useSession;
+                int currentOffset = useOffset;
+                boolean advanced = false;
+                for (int page = 0; page < 4; page++) {
+                    Api.FeedPage result = api.feed(currentSession, currentOffset);
+                    if (result.items.isEmpty()) break;
+                    for (Api.Series item : result.items) {
+                        if (item.seriesId == null || item.seriesId.isEmpty()) continue;
+                        if (seen.add(item.seriesId)) fetched.add(item);
+                    }
+                    boolean moved = result.offset > currentOffset;
+                    currentSession = result.session == null ? currentSession : result.session;
+                    currentOffset = result.offset;
+                    advanced = advanced || moved;
+                    if (!moved || fetched.size() >= 8) break;
+                }
+                final String nextSession = currentSession;
+                final int nextOffset = currentOffset;
+                final boolean more = advanced;
+                final List<Api.Series> batch = fetched;
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     loading = false;
-                    session = page.session == null ? "" : page.session;
-                    offset = page.offset;
-                    hasMore = page.hasMore;
-                    items.addAll(page.items);
+                    session = nextSession;
+                    offset = nextOffset;
+                    hasMore = more;
+                    if (cn.hongguo.tv.BuildConfig.DEBUG) {
+                        try (java.io.FileWriter writer = new java.io.FileWriter(
+                                new java.io.File(getExternalFilesDir(null), "feed-prefetch.log"), true)) {
+                            writer.write(System.currentTimeMillis() + " page got=" + batch.size()
+                                    + " hasMore=" + more + " offset=" + nextOffset
+                                    + " total=" + (items.size() + batch.size()) + "\n");
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    items.addAll(batch);
+                    if (position >= 0) prefetchAhead(position);
                     if (position < 0) {
                         if (items.isEmpty()) {
                             statusView.setText("推荐暂时没有内容");
@@ -201,6 +236,7 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
 
     private void next() {
         if (position + 1 < items.size()) {
+            if (position + 3 >= items.size()) loadPage();
             play(position + 1);
             return;
         }
@@ -272,7 +308,7 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
                         });
                     }
                 }, () -> PhoneTracks.pick(api, vid, qualityCap));
-                prefetchNext(index);
+                prefetchAhead(index);
             } catch (Exception error) {
                 Log.w(TAG, "推荐播放失败", error);
                 ui.post(() -> {
@@ -284,10 +320,14 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         }, "recommend-play").start();
     }
 
-    /** 预缓存后面 5 条推荐的首集。 */
-    private void prefetchNext(int index) {
+    /**
+     * 预缓存：以当前位置为准，往后铺满 PREFETCH_WINDOW 条推荐的首集。
+     * 每滑一条，窗口跟着往前挪一条并补下新的那一条；条目不够就先拉下一页。
+     */
+    private void prefetchAhead(int index) {
+        if (hasMore && items.size() < index + 1 + PREFETCH_WINDOW) loadPage();
         List<String> vids = new ArrayList<>();
-        for (int i = index + 1; i <= index + AHEAD_PREFETCH && i < items.size(); i++) {
+        for (int i = index + 1; i <= index + PREFETCH_WINDOW && i < items.size(); i++) {
             Api.Series series = items.get(i);
             try {
                 loadEpisodes(series);
@@ -301,9 +341,16 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
                 vids.add(list.get(target));
             }
         }
+        if (cn.hongguo.tv.BuildConfig.DEBUG) {
+            try (java.io.FileWriter writer = new java.io.FileWriter(
+                    new java.io.File(getExternalFilesDir(null), "feed-prefetch.log"), true)) {
+                writer.write(System.currentTimeMillis() + " pos=" + index + " items=" + items.size()
+                        + " prefetch=" + vids.size() + "\\n");
+            } catch (Exception ignored) {
+            }
+        }
         if (!vids.isEmpty()) prefetcher.start(vids, qualityCap);
     }
-
     private void loadEpisodes(Api.Series series) throws Exception {
         if (episodeVids.containsKey(series.seriesId)) return;
         JSONArray raw = Api.parseEpisodes(api.episodes(series.seriesId), series.seriesId);
