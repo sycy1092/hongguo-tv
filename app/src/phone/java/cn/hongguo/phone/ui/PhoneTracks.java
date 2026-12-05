@@ -41,7 +41,17 @@ final class PhoneTracks {
         for (TrackPicker.Track track : tracks) {
             if (track.decodable()) return track;
         }
+        // 编码名不在白名单里（比如新版 bytevc2）但确实有地址：交给系统解码器试一次。
+        for (TrackPicker.Track track : tracks) {
+            if (hasUrl(track)) return track;
+        }
         throw new Unavailable();
+    }
+
+    private static boolean hasUrl(TrackPicker.Track track) {
+        return (track.mainUrl != null && !track.mainUrl.isEmpty())
+                || (track.backupUrl != null && !track.backupUrl.isEmpty())
+                || (track.urls != null && !track.urls.isEmpty());
     }
 
     /** 「多少 P」看短边：1080×1920 的竖版就是 1080P，1920×1080 的横版也一样。 */

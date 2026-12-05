@@ -62,7 +62,9 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
     private boolean surfaceReady;
     private File pendingFile;
     private MediaPlayer player;
-    private TextView titleView, statusView, hintView;
+    private TextView titleView, statusView, hintView, speedBtn;
+    private static final float[] SPEEDS = {0.75f, 1f, 1.25f, 1.5f, 2f, 3f};
+    private float speed = 1f;
     private int position = -1;
     private String session = "";
     private int offset;
@@ -77,6 +79,7 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         cache = new MediaCache(this);
         preparer = new EpisodePreparer(cache);
         prefetcher = new EpisodePrefetcher(api, cache, preparer);
+        speed = getSharedPreferences("hg_phone_prefs", MODE_PRIVATE).getFloat("speed", 1f);
         qualityCap = getSharedPreferences("hg_phone_prefs", MODE_PRIVATE)
                 .getInt("quality", PhoneTracks.DEFAULT_CAP);
         buildUi();
@@ -101,7 +104,16 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         top.setPadding(PhoneUi.dp(this, 12), PhoneUi.dp(this, 10),
                 PhoneUi.dp(this, 12), PhoneUi.dp(this, 6));
         android.widget.EditText search = PhoneSearchBar.field(this, "搜剧名");
-        top.addView(search, new LinearLayout.LayoutParams(-1, -2));
+        top.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
+        speedBtn = PhoneUi.text(this, formatSpeed(speed), 12, PhoneUi.ACCENT);
+        speedBtn.setGravity(Gravity.CENTER);
+        speedBtn.setPadding(PhoneUi.dp(this, 12), PhoneUi.dp(this, 6),
+                PhoneUi.dp(this, 12), PhoneUi.dp(this, 6));
+        speedBtn.setBackground(PhoneUi.rounded(PhoneUi.CARD, 18, 0x22FFFFFF, this));
+        speedBtn.setOnClickListener(v -> cycleSpeed());
+        LinearLayout.LayoutParams speedLp = new LinearLayout.LayoutParams(-2, -2);
+        speedLp.leftMargin = PhoneUi.dp(this, 8);
+        top.addView(speedBtn, speedLp);
         box.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         // 剧名压在画面上（底部渐变区域），不占头部空间。
@@ -250,6 +262,34 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         if (position > 0) play(position - 1);
     }
 
+    /** 倍速：和播放页共用同一个偏好，改完下一部也生效。 */
+    private void cycleSpeed() {
+        int next = 0;
+        for (int i = 0; i < SPEEDS.length; i++) {
+            if (Math.abs(SPEEDS[i] - speed) < 0.01f) {
+                next = (i + 1) % SPEEDS.length;
+                break;
+            }
+        }
+        speed = SPEEDS[next];
+        getSharedPreferences("hg_phone_prefs", MODE_PRIVATE).edit().putFloat("speed", speed).apply();
+        if (speedBtn != null) speedBtn.setText(formatSpeed(speed));
+        if (player != null) applySpeed(player);
+    }
+
+    private void applySpeed(MediaPlayer media) {
+        if (media == null) return;
+        try {
+            media.setPlaybackParams(new android.media.PlaybackParams().setSpeed(speed));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String formatSpeed(float value) {
+        if (Math.abs(value - Math.round(value)) < 0.01f) return ((int) value) + "×";
+        return String.valueOf(value).replace(".0", "") + "×";
+    }
+
     private void preview() {
         Api.Series series = currentSeries();
         if (series != null) PhonePlay.open(this, api, series, message -> { });
@@ -387,6 +427,7 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
             mp.setOnPreparedListener(media -> {
                 statusView.setVisibility(View.GONE);
                 applyAspect(media.getVideoWidth(), media.getVideoHeight());
+                applySpeed(media);
                 media.start();
             });
             // 一部播完就进这部剧的播放页接着看，不再自动刷下一条。
