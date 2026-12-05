@@ -67,7 +67,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     /** 进度自动保存间隔。 */
     private static final long SAVE_INTERVAL_MS = 5000;
     /** 可用倍速。 */
-    private static final float[] SPEEDS = {1.0f, 1.25f, 1.5f, 2.0f};
+    private static final float[] SPEEDS = {0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f};
 
     private SurfaceView surface;
     private TextView status;
@@ -150,8 +150,8 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     volatile int playbackPositionProbe;
     volatile int playbackDurationProbe;
     volatile String playbackStatusProbe = "";
-    private static final int[] CAPS = {1080, 720, 480};
-    private static final String[] CAP_NAMES = {"1080p", "720p", "480p"};
+    private static final int[] CAPS = {1080, 720, 540, 480, 360};
+    private static final String[] CAP_NAMES = {"1080p", "720p", "540p", "480p", "360p"};
     /** 当前倍速下标。 */
     private int speedIndex;
 
@@ -1274,7 +1274,56 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         if (!playbackUiActive()) return;
         if(playbackMenu!=null&&playbackMenu.isShowing())return;
         String[] items={"选集 · 当前第 "+episodes.get(index).num+" 集","全部季","清晰度 · "+(actualDefinition.isEmpty()?CAP_NAMES[capIndex]:actualDefinition),"倍速 · "+trimSpeed()+"×","画面 · "+MODE_NAMES[aspectMode],autoplay?"关闭自动连播":"开启自动连播",favorited?"取消追剧":"加入追剧"};
-        playbackMenu=new android.app.AlertDialog.Builder(this).setTitle("播放设置").setItems(items,(d,which)->{switch(which){case 0:showEpisodePicker();break;case 1:showSeasonPicker();break;case 2:cycleQuality();break;case 3:cycleSpeed();break;case 4:cycleAspect();break;case 5:toggleAutoplay();break;case 6:toggleFavorite();break;}}).setNegativeButton("返回播放",null).show();
+        playbackMenu=new android.app.AlertDialog.Builder(this).setTitle("播放设置").setItems(items,(d,which)->{switch(which){case 0:showEpisodePicker();break;case 1:showSeasonPicker();break;case 2:showQualityPicker();break;case 3:showSpeedPicker();break;case 4:cycleAspect();break;case 5:toggleAutoplay();break;case 6:toggleFavorite();break;}}).setNegativeButton("返回播放",null).show();
+    }
+
+    /** 清晰度选择：直接列出可用档位，不用循环猜。 */
+    private void showQualityPicker(){
+        if(!playbackUiActive())return;
+        showOverlay();
+        String[] names=new String[CAPS.length];
+        for(int i=0;i<CAPS.length;i++)names[i]=CAP_NAMES[i]+(i==capIndex?" · 当前":"");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("清晰度")
+                .setSingleChoiceItems(names,capIndex,(d,which)->{d.dismiss();if(which!=capIndex)applyQuality(which);})
+                .setNegativeButton("返回播放",null)
+                .show();
+    }
+
+    private void applyQuality(int which){
+        capIndex=Math.max(0,Math.min(CAPS.length-1,which));
+        getPreferences(0).edit().putInt("quality",capIndex).apply();
+        long at=0;
+        try{ if(player!=null&&prepared) at=player.getCurrentPosition(); }catch(Throwable ignored){}
+        setStatus("切换到 "+CAP_NAMES[capIndex]+"…");
+        updateQualityLabel();
+        // 换档后缓存键变了，会重新下载解密；位置靠进度记忆带过去
+        requestedStartPosition=at;
+        play(index);
+    }
+
+    /** 倍速选择：列全部档位。 */
+    private void showSpeedPicker(){
+        if(!playbackUiActive())return;
+        showOverlay();
+        String[] names=new String[SPEEDS.length];
+        for(int i=0;i<SPEEDS.length;i++)names[i]=speedName(SPEEDS[i])+(i==speedIndex?" · 当前":"");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("倍速")
+                .setSingleChoiceItems(names,speedIndex,(d,which)->{
+                    d.dismiss();
+                    speedIndex=which;
+                    getPreferences(0).edit().putInt("speed",speedIndex).apply();
+                    applySpeed();
+                    setStatus("倍速 "+trimSpeed()+"×");
+                })
+                .setNegativeButton("返回播放",null)
+                .show();
+    }
+
+    private static String speedName(float value){
+        return value==Math.round(value) ? ((int)value)+"×"
+                : String.valueOf(value).replaceAll("0+$","").replaceAll("\\.$","")+"×";
     }
 
     private void toggleAutoplay() {
