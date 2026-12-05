@@ -96,20 +96,23 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         box.addView(statusView, new FrameLayout.LayoutParams(-1, -1));
 
         LinearLayout top = PhoneUi.row(this);
-        top.setBackgroundColor(0x66000000);
+        top.setBackgroundColor(0x4D000000);
         top.setPadding(PhoneUi.dp(this, 12), PhoneUi.dp(this, 10),
-                PhoneUi.dp(this, 12), PhoneUi.dp(this, 8));
-        titleView = PhoneUi.title(this, "", 13);
-        titleView.setSingleLine(true);
-        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        top.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
+                PhoneUi.dp(this, 12), PhoneUi.dp(this, 6));
         android.widget.EditText search = PhoneSearchBar.field(this, "搜剧名");
-        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(0, -2, 1);
-        searchLp.leftMargin = PhoneUi.dp(this, 10);
-        top.addView(search, searchLp);
+        top.addView(search, new LinearLayout.LayoutParams(-1, -2));
         box.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
-        hintView = PhoneUi.text(this, "上滑下一部 · 下滑上一部", 11, 0xCCFFFFFF);
+        // 剧名压在画面上（底部渐变区域），不占头部空间。
+        titleView = PhoneUi.title(this, "", 20);
+        titleView.setTextColor(0xFFFFFFFF);
+        titleView.setShadowLayer(6f, 0f, 2f, 0xCC000000);
+        titleView.setPadding(PhoneUi.dp(this, 16), 0, PhoneUi.dp(this, 16), 0);
+        FrameLayout.LayoutParams titleLp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        titleLp.bottomMargin = PhoneUi.dp(this, 78);
+        box.addView(titleView, titleLp);
+
+        hintView = PhoneUi.text(this, "上滑下一部 · 下滑上一部 · 点画面进播放页", 11, 0xCCFFFFFF);
         hintView.setGravity(Gravity.CENTER);
         hintView.setBackgroundColor(0x55000000);
         hintView.setPadding(0, PhoneUi.dp(this, 8), 0, PhoneUi.dp(this, 8));
@@ -227,6 +230,7 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         position = index;
         final Api.Series series = items.get(index);
         titleView.setText(series.title);
+        titleView.setVisibility(series.title == null || series.title.isEmpty() ? View.GONE : View.VISIBLE);
         statusView.setVisibility(View.VISIBLE);
         statusView.setText("正在准备…");
         releasePlayer();
@@ -333,7 +337,8 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
                 applyAspect(media.getVideoWidth(), media.getVideoHeight());
                 media.start();
             });
-            mp.setOnCompletionListener(media -> ui.post(this::next));
+            // 一部播完就进这部剧的播放页接着看，不再自动刷下一条。
+            mp.setOnCompletionListener(media -> ui.post(this::preview));
             mp.setOnErrorListener((media, what, extra) -> {
                 statusView.setVisibility(View.VISIBLE);
                 statusView.setText("这部播放失败，上滑看下一部");
