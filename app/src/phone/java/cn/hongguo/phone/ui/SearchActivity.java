@@ -28,6 +28,8 @@ import cn.hongguo.tv.api.Api;
 public class SearchActivity extends Activity {
 
     private static final String TAG = "HgPhoneSearch";
+    /** 从别的页面带过来的关键词：打开就自动搜。 */
+    static final String EXTRA_QUERY = "query";
 
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
     private Api api;
@@ -40,6 +42,12 @@ public class SearchActivity extends Activity {
         super.onCreate(saved);
         api = new Api(this);
         buildUi();
+        String preset = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_QUERY);
+        if (preset != null && !preset.trim().isEmpty()) {
+            input.setText(preset.trim());
+            input.clearFocus();
+            search();
+        }
     }
 
     @Override protected void onDestroy() {

@@ -90,13 +90,8 @@ public class DiscoverActivity extends Activity {
         LinearLayout root = PhoneUi.column(this);
         root.setBackgroundColor(PhoneUi.BG);
 
-        LinearLayout header = PhoneUi.row(this);
-        header.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 10),
-                PhoneUi.dp(this, 16), PhoneUi.dp(this, 2));
-        header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        TextView search = PhoneUi.button(this, "搜索", false);
-        search.setOnClickListener(v -> startActivity(new Intent(this, SearchActivity.class)));
-        header.addView(search);
+        LinearLayout header = PhoneSearchBar.header(this);
+        PhoneSearchBar.addField(this, header);
         root.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
         // 分类（短剧 / 漫剧 / AI 短剧）已按需求去掉，默认就是短剧。
@@ -337,11 +332,22 @@ public class DiscoverActivity extends Activity {
     private void render() {
         content.removeAllViews();
         if (items.isEmpty()) {
+            status.setVisibility(View.VISIBLE);
             status.setText("这个分类暂时没有内容");
             return;
         }
-        status.setText(GENRE_NAMES[genre] + " · " + SORT_NAMES[sort] + " · 已加载 " + items.size() + " 部");
-        int gap = PhoneUi.dp(this, 10);
+        status.setVisibility(View.GONE);
+        // 分组标题：左边「热播短剧」，右边更新时间口径。
+        LinearLayout head = PhoneUi.row(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(0, PhoneUi.dp(this, 6), 0, PhoneUi.dp(this, 10));
+        TextView label = PhoneUi.title(this, SORT_NAMES[sort] + "短剧", 16);
+        head.addView(label);
+        head.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        TextView count = PhoneUi.text(this, items.size() + " 部", 11, PhoneUi.DIM);
+        head.addView(count);
+        content.addView(head);
+        int gap = PhoneUi.dp(this, 14);
         int cardWidth = (PhoneUi.screenWidth(this) - PhoneUi.dp(this, 32) - gap) / 2;
         PhoneUi.fillGrid(this, content, items, 2, gap, cardWidth, this::openDetail);
 
@@ -350,7 +356,7 @@ public class DiscoverActivity extends Activity {
         moreBtn.setOnClickListener(v -> load(false));
         LinearLayout footer = PhoneUi.row(this);
         footer.setGravity(Gravity.CENTER);
-        footer.setPadding(0, PhoneUi.dp(this, 10), 0, 0);
+        footer.setPadding(0, PhoneUi.dp(this, 14), 0, PhoneUi.dp(this, 8));
         footer.addView(moreBtn);
         content.addView(footer);
     }

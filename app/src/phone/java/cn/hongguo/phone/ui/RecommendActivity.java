@@ -99,15 +99,14 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         top.setBackgroundColor(0x66000000);
         top.setPadding(PhoneUi.dp(this, 12), PhoneUi.dp(this, 10),
                 PhoneUi.dp(this, 12), PhoneUi.dp(this, 8));
-        TextView back = PhoneUi.button(this, "返回", false);
-        back.setOnClickListener(v -> finish());
-        top.addView(back);
-        titleView = PhoneUi.title(this, "", 14);
+        titleView = PhoneUi.title(this, "", 13);
         titleView.setSingleLine(true);
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1);
-        titleLp.leftMargin = PhoneUi.dp(this, 10);
-        top.addView(titleView, titleLp);
+        top.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
+        android.widget.EditText search = PhoneSearchBar.field(this, "搜剧名");
+        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(0, -2, 1);
+        searchLp.leftMargin = PhoneUi.dp(this, 10);
+        top.addView(search, searchLp);
         box.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         hintView = PhoneUi.text(this, "上滑下一部 · 下滑上一部", 11, 0xCCFFFFFF);

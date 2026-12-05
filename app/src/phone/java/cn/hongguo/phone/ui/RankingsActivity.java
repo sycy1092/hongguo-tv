@@ -64,9 +64,12 @@ public class RankingsActivity extends Activity {
         root.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 12), PhoneUi.dp(this, 16), 0);
 
         LinearLayout bar = PhoneUi.row(this);
-        TextView title = PhoneUi.title(this, "排行榜", 22);
-        title.setTextColor(PhoneUi.ACCENT);
-        bar.addView(title);
+        TextView title = PhoneUi.title(this, "排行榜", 16);
+        bar.addView(title, new LinearLayout.LayoutParams(-2, -2));
+        android.widget.EditText search = PhoneSearchBar.field(this, "搜剧名");
+        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(0, -2, 1);
+        searchLp.leftMargin = PhoneUi.dp(this, 12);
+        bar.addView(search, searchLp);
         root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
 
         categoryRow = PhoneUi.row(this);
