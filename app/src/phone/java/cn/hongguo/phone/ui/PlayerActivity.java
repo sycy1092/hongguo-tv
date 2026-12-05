@@ -475,25 +475,40 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private List<SeasonRepository.Season> loadSeasons() {
         List<SeasonRepository.Season> best = new java.util.ArrayList<>();
         SeasonRepository repository = new SeasonRepository(api);
+        seasonLog("== loadSeasons sid=" + seriesId + " title=" + seriesTitle);
         try {
             best = repository.overview(seriesId).items;
+            seasonLog("official items=" + best.size());
         } catch (Exception error) {
             Log.w(TAG, "官方季信息失败", error);
+            seasonLog("official failed: " + error);
         }
-        if (best.size() <= 1) {
-            List<SeasonRepository.Season> detailed = loadSeasonsByDetail();
-            if (detailed.size() > best.size()) best = detailed;
-        }
+        // 官方路径常常只认出其中几季（局部批量详情缺字段）；逐季补全总是跑一次，取更多的那份。
+        List<SeasonRepository.Season> detailed = loadSeasonsByDetail();
+        seasonLog("detail items=" + detailed.size());
+        if (detailed.size() > best.size()) best = detailed;
         if (best.size() <= 1) {
             try {
                 List<SeasonRepository.Season> byTitle =
                         repository.overviewByTitle(seriesId, seriesTitle).items;
+                seasonLog("title items=" + byTitle.size());
                 if (byTitle.size() > best.size()) best = byTitle;
             } catch (Exception error) {
                 Log.w(TAG, "标题季兜底失败", error);
+                seasonLog("title failed: " + error);
             }
         }
+        seasonLog("final items=" + best.size());
         return best;
+    }
+
+    /** DEBUG：季识别的每一步写进 files/season-debug.txt，手机上看不到 logcat 时用它定位。 */
+    private void seasonLog(String text) {
+        try (java.io.FileWriter writer = new java.io.FileWriter(
+                new java.io.File(getExternalFilesDir(null), "season-debug.txt"), true)) {
+            writer.write(text + "\n");
+        } catch (Exception ignored) {
+        }
     }
 
     /** 逐季拉单剧详情补齐官方字段，再按季号收进列表。 */
@@ -501,15 +516,41 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         List<SeasonRepository.Season> out = new java.util.ArrayList<>();
         try {
             cn.hongguo.tv.api.SeasonMatcher.Metadata current = singleMetadata(seriesId);
-            if (current == null) return out;
+            if (current == null) { seasonLog("detail: current metadata null"); return out; }
             cn.hongguo.tv.api.SeasonMatcher.Title currentTitle =
                     cn.hongguo.tv.api.SeasonMatcher.parseTitle(current.series.title);
             String query = currentTitle.base.isEmpty()
                     ? cn.hongguo.tv.api.SeasonMatcher.discoveryQuery(currentTitle)
                     : currentTitle.base;
-            if (query.isEmpty()) return out;
+            seasonLog("detail: base=[" + currentTitle.base + "] idx=" + currentTitle.index
+                    + " official=" + current.official() + " album=" + current.relatedAlbumId
+                    + " season=" + current.seasonIndex + " multi=" + current.multiSeason
+                    + " kind=" + current.contentType + " actors=" + current.actors.size());
+            if (query.isEmpty()) { seasonLog("detail: query empty"); return out; }
             List<Api.Series> hits = api.seasonSearch(query);
+            seasonLog("detail: search [" + query + "] hits=" + (hits == null ? -1 : hits.size()));
+            // 长标题（剧名+副标题）搜索会被泛化，召回一堆别家剧；再拿分隔符前的前缀补一轮。
+            String shortened = cn.hongguo.tv.api.SeasonMatcher.discoveryQuery(currentTitle);
+            if (!shortened.isEmpty() && !shortened.equals(query)) {
+                try {
+                    List<Api.Series> extra = api.seasonSearch(shortened);
+                    seasonLog("detail: search2 [" + shortened + "] hits="
+                            + (extra == null ? -1 : extra.size()));
+                    if (hits == null) {
+                        hits = extra;
+                    } else if (extra != null) {
+                        java.util.Set<String> seen = new java.util.HashSet<>();
+                        for (Api.Series one : hits) if (one != null) seen.add(one.seriesId);
+                        for (Api.Series one : extra) if (one != null && seen.add(one.seriesId)) hits.add(one);
+                    }
+                } catch (Exception ignored) {
+                }
+            }
             if (hits == null) return out;
+            for (int i = 0; i < Math.min(hits.size(), 12); i++) {
+                Api.Series hit = hits.get(i);
+                if (hit != null) seasonLog("  hit " + hit.seriesId + " " + hit.title);
+            }
             java.util.Map<Integer, SeasonRepository.Season> found = new java.util.LinkedHashMap<>();
             for (Api.Series hit : hits) {
                 if (hit == null || hit.seriesId == null || hit.seriesId.isEmpty()) continue;
@@ -526,6 +567,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                             number = row.index;
                         }
                     }
+                    seasonLog("  cand " + hit.seriesId + " match=" + number + " title=" + meta.series.title);
                     if (number <= 0 || found.containsKey(number)) continue;
                     found.put(number, SeasonRepository.Season.of(number, meta.series,
                             meta.firstEpisode > 0 ? meta.firstEpisode : 1));

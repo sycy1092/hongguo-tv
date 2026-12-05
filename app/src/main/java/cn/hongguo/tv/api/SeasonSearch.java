@@ -20,7 +20,7 @@ public final class SeasonSearch {
         if (query == null || query.trim().isEmpty() || query.length() > 80 || source == null) throw SeasonMatcher.unavailable();
         List<Api.Series> out = new ArrayList<>(); Set<String> seen = new HashSet<>();
         String offset = "0", passback = "", searchId = "";
-        for (int page = 0; page < 4; page++) {
+        for (int page = 0; page < 12; page++) {
             Map<String, String> q = new LinkedHashMap<>();
             q.put("query", query); q.put("tab_name", "feed"); q.put("search_source", "1");
             q.put("offset", offset); q.put("count", "0"); q.put("use_correct", "false");
@@ -36,17 +36,17 @@ public final class SeasonSearch {
             JSONObject tab = tabs.optJSONObject(0);
             JSONArray rows = tab == null ? null : tab.optJSONArray("data");
             if (rows == null) throw SeasonMatcher.unavailable();
-            for (int i = 0; i < rows.length() && out.size() < 40; i++) {
+            for (int i = 0; i < rows.length() && out.size() < 120; i++) {
                 JSONObject cell = rows.optJSONObject(i);
                 if (cell == null) continue;
                 Object videos = cell.opt("video_data");
                 if (videos instanceof JSONArray) {
                     JSONArray array = (JSONArray) videos;
-                    for (int k = 0; k < array.length() && out.size() < 40; k++) add(out, seen, array.optJSONObject(k), cell);
+                    for (int k = 0; k < array.length() && out.size() < 120; k++) add(out, seen, array.optJSONObject(k), cell);
                 } else if (videos instanceof JSONObject) add(out, seen, (JSONObject) videos, cell);
-                if (out.size() < 40) add(out, seen, cell, cell);
+                if (out.size() < 120) add(out, seen, cell, cell);
             }
-            if (out.size() >= 40 || !tab.optBoolean("has_more", false) || rows.length() == 0) break;
+            if (out.size() >= 120 || !tab.optBoolean("has_more", false) || rows.length() == 0) break;
             String nextOffset = tab.isNull("next_offset") ? "" : tab.optString("next_offset", "");
             String nextPassback = tab.optString("passback", passback);
             if (nextOffset.isEmpty() || (offset.equals(nextOffset) && passback.equals(nextPassback))) throw SeasonMatcher.unavailable();
