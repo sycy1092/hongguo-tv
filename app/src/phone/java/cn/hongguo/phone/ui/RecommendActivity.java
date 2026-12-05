@@ -358,10 +358,21 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
                 prefetchAhead(index);
             } catch (Exception error) {
                 Log.w(TAG, "推荐播放失败", error);
+                // 解不了的（编码/分辨率超出这台手机）：提示一下自动跳下一条，别停在这里。
+                final boolean undecodable = error instanceof PhoneTracks.Unavailable;
                 ui.post(() -> {
                     if (request != generation) return;
                     statusView.setVisibility(View.VISIBLE);
-                    statusView.setText(message(error, "这部暂时播不了，上滑看下一部"));
+                    if (undecodable) {
+                        statusView.setText("这集手机解不了，已跳到下一条");
+                        ui.postDelayed(() -> {
+                            if (request != generation) return;
+                            if (position + 1 < items.size()) next();
+                            else statusView.setText("这部暂时播不了，上滑看下一部");
+                        }, 700);
+                    } else {
+                        statusView.setText(message(error, "这部暂时播不了，上滑看下一部"));
+                    }
                 });
             }
         }, "recommend-play").start();
