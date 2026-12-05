@@ -47,6 +47,12 @@ final class PhonePlay {
                     intent.putExtra(PlayerActivity.EXTRA_EPISODES, list.toString());
                     intent.putExtra(PlayerActivity.EXTRA_INDEX, 0);
                     if (last > 0) intent.putExtra(PlayerActivity.EXTRA_NUM, last);
+                    if (activity.getIntent() != null && activity.getIntent().getBooleanExtra("picker", false)) {
+                        intent.putExtra("picker", true);
+                    }
+                    if (activity.getIntent() != null && activity.getIntent().getBooleanExtra("lastEpisode", false)) {
+                        intent.putExtra("lastEpisode", true);
+                    }
                     activity.startActivity(intent);
                 });
             } catch (Exception error) {

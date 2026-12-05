@@ -55,6 +55,10 @@ public class DiscoverActivity extends Activity {
         load(true);
         // 临时：v5 移植探针，只在 debug 构建里响应。
         if (cn.hongguo.tv.BuildConfig.DEBUG && getIntent() != null) {
+            if (getIntent().getStringExtra("seasonProbe") != null) runSeasonProbe(getIntent().getStringExtra("seasonProbe"));
+            if (getIntent().getStringExtra("openSeries") != null) {
+                openSeriesProbe(getIntent().getStringExtra("openSeries"), getIntent().getStringExtra("openTitle"));
+            }
             if ("1".equals(getIntent().getStringExtra("v5Register"))) runRegisterProbe();
             if ("1".equals(getIntent().getStringExtra("v5Spike"))) runDigestSpike();
         }
@@ -229,6 +233,64 @@ public class DiscoverActivity extends Activity {
             }
         }, "v5-session", 16L * 1024 * 1024);
         worker.start();
+    }
+
+    /** 临时：查某部剧的季信息，结果写外部 files/seasons.txt。 */
+    private void runSeasonProbe(final String query) {
+        java.io.File dir = getExternalFilesDir(null);
+        if (dir == null) dir = getFilesDir();
+        final java.io.File out = new java.io.File(dir, "seasons.txt");
+        try {
+            java.io.FileWriter clear = new java.io.FileWriter(out, false);
+            clear.write("");
+            clear.close();
+        } catch (Exception ignored) {
+        }
+        new Thread(() -> {
+            try {
+                java.util.List<cn.hongguo.tv.api.Api.Series> found = api.seasonSearch(query);
+                cn.hongguo.tv.v5.V5Session.append(out, "search=" + query + " results=" + found.size() + "\n");
+                for (cn.hongguo.tv.api.Api.Series series : found) {
+                    cn.hongguo.tv.api.SeasonMatcher.Title parsed =
+                            cn.hongguo.tv.api.SeasonMatcher.parseTitle(series.title);
+                    cn.hongguo.tv.v5.V5Session.append(out, "  " + series.seriesId + "  " + series.title
+                            + "  idx=" + parsed.index + " safe=" + parsed.safe
+                            + " base=[" + parsed.base + "] key=[" + SeasonCatalog.key(parsed.base) + "]\n");
+                }
+                if (!found.isEmpty()) {
+                    java.util.Map<String, cn.hongguo.tv.api.SeasonMatcher.Metadata> metas =
+                            api.seasonDetails(java.util.Collections.singletonList(found.get(0).seriesId));
+                    cn.hongguo.tv.api.SeasonMatcher.Metadata meta = metas.get(found.get(0).seriesId);
+                    cn.hongguo.tv.v5.V5Session.append(out, "meta=" + (meta == null ? "null"
+                            : ("album=" + meta.relatedAlbumId + " season=" + meta.seasonIndex
+                            + " multi=" + meta.multiSeason + " official=" + meta.official()
+                            + " kind=" + meta.contentType + " count=" + meta.series.episodeCount)) + "\n");
+                }
+                if (!found.isEmpty()) {
+                    cn.hongguo.tv.api.Api.Series first = found.get(0);
+                    java.util.List<SeasonCatalog.Season> seasons =
+                            SeasonCatalog.overview(api, first.seriesId, first.title);
+                    cn.hongguo.tv.v5.V5Session.append(out, "overview=" + seasons.size() + " seasons\n");
+                    for (SeasonCatalog.Season season : seasons) {
+                        cn.hongguo.tv.v5.V5Session.append(out, "  S" + season.index + " " + season.seriesId
+                                + " " + season.title + " count=" + season.count + "\n");
+                    }
+                }
+            } catch (Throwable error) {
+                cn.hongguo.tv.v5.V5Session.append(out, "failed " + error + "\n");
+            }
+        }, "season-probe").start();
+    }
+
+    /** 临时：直接打开某部剧的播放页。 */
+    private void openSeriesProbe(final String seriesId, final String title) {
+        final cn.hongguo.tv.api.Api.Series series = new cn.hongguo.tv.api.Api.Series();
+        series.seriesId = seriesId;
+        series.title = title == null ? "" : title;
+        if (getIntent() != null && getIntent().getBooleanExtra("picker", false)) {
+            android.util.Log.i("HgSeasonProbe", "picker extra forwarded");
+        }
+        PhonePlay.open(this, api, series, message -> android.util.Log.w("HgSeasonProbe", message));
     }
 
     private void load(boolean reset) {

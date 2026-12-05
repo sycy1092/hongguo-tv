@@ -118,6 +118,12 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private TextView modeBtn;
     private String currentDefinition = "";
     private final Runnable hideControls = () -> setControlsVisible(false);
+    /** 多季信息：点选集或本季播完才去查，查不到就按单季处理。 */
+    private List<SeasonCatalog.Season> seasons;
+    private int seasonIndex = 1;
+    private boolean seasonsLoaded;
+    /** 切季时旧进度已经手动存过，play() 不要再用新 seriesId 存一次。 */
+    private boolean skipNextSave;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -154,9 +160,16 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         prefetcher = new EpisodePrefetcher(api, cache, preparer);
         speed = getSharedPreferences(PREFS, MODE_PRIVATE).getFloat("speed", 1f);
         qualityCap = getSharedPreferences(PREFS, MODE_PRIVATE).getInt("quality", PhoneTracks.DEFAULT_CAP);
-        fillScreen = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("fill", true);
+        fillScreen = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("fill2", false);
 
         buildUi();
+        if (cn.hongguo.tv.BuildConfig.DEBUG && getIntent().getBooleanExtra("lastEpisode", false)
+                && !episodes.isEmpty()) {
+            index = episodes.size() - 1;
+        }
+        if (cn.hongguo.tv.BuildConfig.DEBUG && getIntent().getBooleanExtra("picker", false)) {
+            ui.postDelayed(this::showEpisodePicker, 3000);
+        }
         if (episodes.isEmpty()) {
             statusView.setText("没有可播的集");
             return;
@@ -259,20 +272,16 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         seekLp.leftMargin = PhoneUi.dp(this, 8);
         seekLp.rightMargin = PhoneUi.dp(this, 8);
         progressRow.addView(seekBar, seekLp);
-        speedBtn = PhoneUi.text(this, formatSpeed(speed), 12, PhoneUi.ACCENT);
-        speedBtn.setPadding(PhoneUi.dp(this, 8), PhoneUi.dp(this, 4),
-                PhoneUi.dp(this, 8), PhoneUi.dp(this, 4));
+        speedBtn = PhoneUi.text(this, formatSpeed(speed), 10, PhoneUi.ACCENT);
+        speedBtn.setPadding(PhoneUi.dp(this, 5), PhoneUi.dp(this, 3),
+                PhoneUi.dp(this, 5), PhoneUi.dp(this, 3));
         speedBtn.setBackground(PhoneUi.rounded(PhoneUi.CARD, 8, 0x33FFFFFF, this));
         speedBtn.setOnClickListener(v -> cycleSpeed());
-        progressRow.addView(speedBtn);
-        qualityBtn = PhoneUi.text(this, qualityLabel(), 12, PhoneUi.ACCENT);
-        qualityBtn.setPadding(PhoneUi.dp(this, 8), PhoneUi.dp(this, 4),
-                PhoneUi.dp(this, 8), PhoneUi.dp(this, 4));
+        qualityBtn = PhoneUi.text(this, qualityLabel(), 10, PhoneUi.ACCENT);
+        qualityBtn.setPadding(PhoneUi.dp(this, 6), PhoneUi.dp(this, 3),
+                PhoneUi.dp(this, 6), PhoneUi.dp(this, 3));
         qualityBtn.setBackground(PhoneUi.rounded(PhoneUi.CARD, 8, 0x33FFFFFF, this));
         qualityBtn.setOnClickListener(v -> showQualityPicker());
-        LinearLayout.LayoutParams qualityLp = new LinearLayout.LayoutParams(-2, -2);
-        qualityLp.leftMargin = PhoneUi.dp(this, 6);
-        progressRow.addView(qualityBtn, qualityLp);
         modeBtn = PhoneUi.text(this, fillScreen ? "铺满" : "适应", 12, PhoneUi.ACCENT);
         modeBtn.setPadding(PhoneUi.dp(this, 8), PhoneUi.dp(this, 4),
                 PhoneUi.dp(this, 8), PhoneUi.dp(this, 4));
@@ -300,28 +309,34 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
         LinearLayout buttonRow = PhoneUi.row(this);
         buttonRow.setPadding(0, PhoneUi.dp(this, 4), 0, 0);
-        TextView previous = PhoneUi.button(this, "上一集", false);
+        TextView previous = controlButton("上一集", false);
         previous.setOnClickListener(v -> play(index - 1));
         buttonRow.addView(previous);
-        playPause = PhoneUi.button(this, "暂停", true);
+        playPause = controlButton("暂停", true);
         playPause.setOnClickListener(v -> togglePlayPause());
         LinearLayout.LayoutParams pauseLp = new LinearLayout.LayoutParams(-2, -2);
-        pauseLp.leftMargin = PhoneUi.dp(this, 8);
+        pauseLp.leftMargin = PhoneUi.dp(this, 6);
         buttonRow.addView(playPause, pauseLp);
-        TextView next = PhoneUi.button(this, "下一集", false);
+        TextView next = controlButton("下一集", false);
         next.setOnClickListener(v -> play(index + 1));
         LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(-2, -2);
-        nextLp.leftMargin = PhoneUi.dp(this, 8);
+        nextLp.leftMargin = PhoneUi.dp(this, 6);
         buttonRow.addView(next, nextLp);
         buttonRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        // 倍速、画质挪到这一行，进度条那条只留时间轴和画面模式。
+        buttonRow.addView(speedBtn);
+        LinearLayout.LayoutParams qualityLp = new LinearLayout.LayoutParams(-2, -2);
+        qualityLp.leftMargin = PhoneUi.dp(this, 6);
+        buttonRow.addView(qualityBtn, qualityLp);
         // 横版片源才有全屏按钮：竖屏片源本来就铺满，用不上。
-        fullscreenBtn = PhoneUi.button(this, "全屏", false);
+        fullscreenBtn = controlButton("全屏", false);
         fullscreenBtn.setVisibility(View.GONE);
         fullscreenBtn.setOnClickListener(v -> toggleFullscreen());
         LinearLayout.LayoutParams fullLp = new LinearLayout.LayoutParams(-2, -2);
+        fullLp.leftMargin = PhoneUi.dp(this, 4);
         fullLp.rightMargin = PhoneUi.dp(this, 8);
         buttonRow.addView(fullscreenBtn, fullLp);
-        TextView picker = PhoneUi.button(this, "选集", false);
+        TextView picker = controlButton("选集", false);
         picker.setOnClickListener(v -> showEpisodePicker());
         buttonRow.addView(picker);
         bottomBar.addView(buttonRow);
@@ -375,7 +390,9 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private void updateTitle() {
         if (episodes.isEmpty()) return;
         int num = episodes.get(Math.min(index, episodes.size() - 1)).num;
-        titleView.setText((seriesTitle == null ? "" : seriesTitle + " ›") + "   第 " + num + " 集");
+        String label = seriesTitle == null ? "" : seriesTitle;
+        if (seasonIndex > 1) label = label + " 第" + seasonIndex + "季";
+        titleView.setText(label + " ›   第 " + num + " 集");
     }
 
     private void setControlsVisible(boolean visible) {
@@ -391,10 +408,34 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         if (player != null && player.isPlaying()) ui.postDelayed(hideControls, CONTROLS_IDLE_MS);
     }
 
-    /** 选集弹窗：底部升起的网格，点哪一集直接切。 */
+    /** 选集弹窗：底部升起的网格，多季时先选季，再选集。 */
     private void showEpisodePicker() {
         if (episodes.isEmpty()) return;
         ui.removeCallbacks(hideControls);
+        if (!seasonsLoaded) {
+            statusView.setVisibility(View.VISIBLE);
+            statusView.setText("正在读取全部季…");
+            new Thread(() -> {
+                List<SeasonCatalog.Season> found = null;
+                try {
+                    found = SeasonCatalog.overview(api, seriesId, seriesTitle);
+                } catch (Exception error) {
+                    Log.w(TAG, "读取季信息失败", error);
+                }
+                final List<SeasonCatalog.Season> value = found;
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    seasons = value == null ? new ArrayList<>() : value;
+                    seasonsLoaded = true;
+                    seasonIndex = Math.max(1, seasonIndexOf(seriesId));
+                    if (statusView.getText().toString().startsWith("正在读取全部季")) {
+                        statusView.setVisibility(View.GONE);
+                    }
+                    showEpisodePicker();
+                });
+            }, "phone-seasons").start();
+            return;
+        }
 
         Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -403,11 +444,41 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         panel.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 14),
                 PhoneUi.dp(this, 16), PhoneUi.dp(this, 8));
 
-        TextView heading = PhoneUi.title(this, "选集 · 共 " + episodes.size() + " 集", 16);
+        TextView heading = PhoneUi.title(this, "选集 · 共 " + currentSeasonSize() + " 集", 16);
         panel.addView(heading);
-        TextView hint = PhoneUi.text(this, "当前第 " + episodes.get(Math.min(index, episodes.size() - 1)).num + " 集", 11, PhoneUi.DIM);
+        TextView hint = PhoneUi.text(this, seasonHint(), 11, PhoneUi.DIM);
         hint.setPadding(0, PhoneUi.dp(this, 4), 0, 0);
         panel.addView(hint);
+
+        if (seasons != null && seasons.size() > 1) {
+            ScrollView bar = new ScrollView(this);
+            bar.setHorizontalScrollBarEnabled(false);
+            LinearLayout chips = PhoneUi.row(this);
+            chips.setPadding(0, PhoneUi.dp(this, 10), 0, 0);
+            for (SeasonCatalog.Season season : seasons) {
+                TextView chip = PhoneUi.text(this, "第" + season.index + "季", 12,
+                        season.seriesId.equals(seriesId) ? 0xFF17181C : PhoneUi.TEXT);
+                chip.setGravity(Gravity.CENTER);
+                chip.setPadding(PhoneUi.dp(this, 12), PhoneUi.dp(this, 6),
+                        PhoneUi.dp(this, 12), PhoneUi.dp(this, 6));
+                chip.setBackground(season.seriesId.equals(seriesId)
+                        ? PhoneUi.rounded(PhoneUi.ACCENT, 8, this)
+                        : PhoneUi.rounded(PhoneUi.CARD, 8, 0x22FFFFFF, this));
+                chip.setOnClickListener(v -> {
+                    dialog.dismiss();
+                    if (season.seriesId.equals(seriesId)) {
+                        showEpisodePicker();
+                    } else {
+                        switchSeason(season, 0, false);
+                    }
+                });
+                LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-2, -2);
+                chipLp.rightMargin = PhoneUi.dp(this, 8);
+                chips.addView(chip, chipLp);
+            }
+            bar.addView(chips, new ScrollView.LayoutParams(-2, -2));
+            panel.addView(bar);
+        }
 
         ScrollView scroller = new ScrollView(this);
         LinearLayout grid = PhoneUi.column(this);
@@ -456,6 +527,96 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             window.setAttributes(params);
         }
         dialog.setOnDismissListener(d -> scheduleHide());
+    }
+
+    private int currentSeasonSize() {
+        if (seasons != null) {
+            for (SeasonCatalog.Season season : seasons) {
+                if (season.seriesId.equals(seriesId) && season.count > 0) return season.count;
+            }
+        }
+        return episodes.size();
+    }
+
+    private String seasonHint() {
+        String text = "当前第 " + episodes.get(Math.min(index, episodes.size() - 1)).num + " 集";
+        if (seasons != null && seasons.size() > 1) {
+            text = "第 " + currentSeasonNumber() + " 季 · " + text + "（共 " + seasons.size() + " 季）";
+        }
+        return text;
+    }
+
+    private int seasonIndexOf(String id) {
+        if (seasons != null) {
+            for (SeasonCatalog.Season season : seasons) {
+                if (season.seriesId.equals(id)) return season.index;
+            }
+        }
+        return -1;
+    }
+
+    /** 当前这一季的季号：查到的列表优先，其次标题里的季号。 */
+    private int currentSeasonNumber() {
+        int found = seasonIndexOf(seriesId);
+        return found > 0 ? found : Math.max(1, seasonIndex);
+    }
+
+    /** 换季：先把这个地址的进度存好，再换剧集列表并从第 position 集开播。 */
+    private void switchSeason(SeasonCatalog.Season season, int position, boolean auto) {
+        if (season == null) return;
+        statusView.setVisibility(View.VISIBLE);
+        statusView.setText("正在打开第 " + season.index + " 季…");
+        new Thread(() -> {
+            try {
+                JSONArray raw = Api.parseEpisodes(api.episodes(season.seriesId), season.seriesId);
+                final List<Episode> list = parseList(raw);
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (list.isEmpty()) {
+                        statusView.setText("第 " + season.index + " 季没有可播的集");
+                        return;
+                    }
+                    saveProgress();
+                    skipNextSave = true;
+                    seriesId = season.seriesId;
+                    seasonIndex = season.index;
+                    episodes.clear();
+                    episodes.addAll(list);
+                    index = Math.max(0, Math.min(position, episodes.size() - 1));
+                    automaticAdvance = auto;
+                    updateTitle();
+                    play(index);
+                });
+            } catch (Exception error) {
+                Log.w(TAG, "换季失败", error);
+                final String message = error.getMessage();
+                ui.post(() -> statusView.setText(message == null || message.isEmpty()
+                        ? "第 " + season.index + " 季打开失败" : message));
+            }
+        }, "phone-season-open").start();
+    }
+
+    private List<Episode> parseList(JSONArray raw) {
+        List<Episode> out = new ArrayList<>();
+        if (raw == null) return out;
+        for (int i = 0; i < raw.length(); i++) {
+            JSONObject item = raw.optJSONObject(i);
+            if (item == null) continue;
+            Episode episode = new Episode();
+            episode.vid = item.optString("vid", "");
+            episode.num = item.optInt("num", i + 1);
+            if (!episode.vid.isEmpty()) out.add(episode);
+        }
+        return out;
+    }
+
+    /** 底部一排按钮：字号和内边距都比默认紧凑，窄屏才放得下 7 个。 */
+    private TextView controlButton(String label, boolean primary) {
+        TextView view = PhoneUi.button(this, label, primary);
+        view.setTextSize(12);
+        view.setPadding(PhoneUi.dp(this, 10), PhoneUi.dp(this, 4),
+                PhoneUi.dp(this, 10), PhoneUi.dp(this, 4));
+        return view;
     }
 
     private String qualityLabel() {
@@ -563,7 +724,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     /** 画面模式：铺满（等比裁切填满整屏）↔ 适应（整幅可见，留黑边）。 */
     private void toggleFillMode() {
         fillScreen = !effectiveFill();
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("fill", fillScreen).apply();
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("fill2", fillScreen).apply();
         setStageAspect(videoWidth, videoHeight);
     }
 
@@ -648,7 +809,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         if (position < 0 || position >= episodes.size()) return;
         // 先用旧集号把当前这一集的进度存下来，再切 index。
         // 顺序反了会把上一集结尾的位置记到下一集头上，下一集一开播就跳到结尾。
-        saveProgress();
+        if (skipNextSave) skipNextSave = false;
+        else saveProgress();
         index = position;
         updateTitle();
         releasePlayer();
@@ -916,12 +1078,44 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         if (index + 1 < episodes.size()) {
             automaticAdvance = true;
             play(index + 1);
-        } else {
-            statusView.setVisibility(View.VISIBLE);
-            statusView.setText("已是最后一集");
-            playPause.setText("播放");
-            setControlsVisible(true);
+            return;
         }
+        // 本季最后一集：找下一季的第一集接着播（多季剧集）。
+        statusView.setVisibility(View.VISIBLE);
+        statusView.setText("本季已播完，正在找下一季…");
+        playPause.setText("播放");
+        new Thread(() -> {
+            List<SeasonCatalog.Season> found = null;
+            try {
+                found = SeasonCatalog.overview(api, seriesId, seriesTitle);
+            } catch (Exception error) {
+                Log.w(TAG, "查下一季失败", error);
+            }
+            final List<SeasonCatalog.Season> value = found;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                SeasonCatalog.Season next = null;
+                if (value != null) {
+                    for (SeasonCatalog.Season season : value) {
+                        if (season.index > currentSeasonNumber() && !season.seriesId.equals(seriesId)) {
+                            next = season;
+                            break;
+                        }
+                    }
+                }
+                if (value != null && value.size() > 1) {
+                    seasons = value;
+                    seasonsLoaded = true;
+                }
+                if (next == null) {
+                    statusView.setText("已是最后一集");
+                    setControlsVisible(true);
+                    return;
+                }
+                automaticAdvance = true;
+                switchSeason(next, 0, true);
+            });
+        }, "phone-next-season").start();
     }
 
     /** 播放倍速：写进本机偏好，下一集沿用。 */
