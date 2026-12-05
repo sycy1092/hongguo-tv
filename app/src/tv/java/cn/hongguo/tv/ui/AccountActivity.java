@@ -367,7 +367,7 @@ public class AccountActivity extends TvActivity {
         qrExpiryView.setText("");
         final long generation = ++qrUiGeneration;
         qrLogin = new QrLoginManager(account, state -> runOnUiThread(() -> {
-            if (!isDestroyed() && foreground && qrMode && generation == qrUiGeneration) renderQrState(state);
+            if (!isDestroyed() && qrMode && generation == qrUiGeneration) renderQrState(state);
         }));
         qrLogin.start();
     }
@@ -1555,15 +1555,18 @@ public class AccountActivity extends TvActivity {
         foreground = true;
         if(loginForm!=null)refresh();
         refreshSmsButtons();
-        if(qrMode && !Account.load(this).loggedIn() && qrLogin==null)startQrLogin();
+        // 回前台只恢复轮询，不要重新生成二维码：手机上确认的是旧码，换码就永远对不上。
+        if(qrMode && !Account.load(this).loggedIn() && qrLogin==null && !isQrTerminal(qrStatus))startQrLogin();
         if(library!=null){library.observe(libraryUpdated);library.sync(false);}
         if (updateHandoff.resume(this) == cn.hongguo.tv.update.ApkInstaller.InstallResult.FAILED) {
             setStatus("无法安装更新，请重新检查更新。");
         }
     }
 
-    @Override protected void onPause(){foreground=false;invalidateSmsAttempt();stopQrLogin();clearKeypad();if(library!=null)library.unobserve(libraryUpdated);super.onPause();}
-    @Override protected void onStop(){stopQrLogin();super.onStop();}
+    // 注意：这里不再 stopQrLogin()。电视被切走时保留二维码会话，回来继续轮询同一个码，
+    // 否则手机扫的旧码作废、界面换成新码，看起来就是「提示登录成功后二维码刷新了」。
+    @Override protected void onPause(){foreground=false;invalidateSmsAttempt();clearKeypad();if(library!=null)library.unobserve(libraryUpdated);super.onPause();}
+    @Override protected void onStop(){super.onStop();}
     @Override protected void onDestroy(){stopQrLogin();if(library!=null)library.unobserve(libraryUpdated);super.onDestroy();}
 
     @Override protected boolean routeHorizontalFocusFromInput(EditText input) {
