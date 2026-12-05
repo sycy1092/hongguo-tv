@@ -106,11 +106,12 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
 
         // 剧名压在画面上（底部渐变区域），不占头部空间。
         titleView = PhoneUi.title(this, "", 16);
-        titleView.setMaxLines(2);
+        titleView.setMaxLines(1);
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titleView.setTextColor(0xFFFFFFFF);
         titleView.setShadowLayer(6f, 0f, 2f, 0xCC000000);
         titleView.setPadding(PhoneUi.dp(this, 16), 0, PhoneUi.dp(this, 16), 0);
+        titleView.setOnClickListener(v -> openInfo());
         FrameLayout.LayoutParams titleLp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
         titleLp.bottomMargin = PhoneUi.dp(this, 28);
         box.addView(titleView, titleLp);
@@ -252,6 +253,12 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
     private void preview() {
         Api.Series series = currentSeries();
         if (series != null) PhonePlay.open(this, api, series, message -> { });
+    }
+
+    /** 点剧名：进播放页并直接弹出这部剧的简介（和播放页点标题同一个面板）。 */
+    private void openInfo() {
+        Api.Series series = currentSeries();
+        if (series != null) PhonePlay.open(this, api, series, message -> { }, true);
     }
 
     private Api.Series currentSeries() {

@@ -25,6 +25,12 @@ final class PhonePlay {
     private PhonePlay() {}
 
     static void open(final Activity activity, final Api api, final Api.Series series, final Fail fail) {
+        open(activity, api, series, fail, false);
+    }
+
+    /** showInfo=true 时，播放页起来后直接弹出这部剧的简介面板（推荐页点剧名用）。 */
+    static void open(final Activity activity, final Api api, final Api.Series series, final Fail fail,
+                     final boolean showInfo) {
         final Handler ui = new Handler(Looper.getMainLooper());
         final int last = new PlayProgress(activity).episode(series.seriesId);
         new Thread(() -> {
@@ -53,6 +59,7 @@ final class PhonePlay {
                     if (activity.getIntent() != null && activity.getIntent().getBooleanExtra("lastEpisode", false)) {
                         intent.putExtra("lastEpisode", true);
                     }
+                    if (showInfo) intent.putExtra("showInfo", true);
                     activity.startActivity(intent);
                 });
             } catch (Exception error) {

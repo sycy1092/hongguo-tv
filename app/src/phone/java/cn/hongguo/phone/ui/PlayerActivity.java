@@ -165,6 +165,10 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         fillScreen = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("fill2", false);
 
         buildUi();
+        // 从推荐页点剧名进来时，直接把这个剧的简介弹出来（和点播放页标题同一个面板）。
+        if (getIntent().getBooleanExtra("showInfo", false)) {
+            ui.postDelayed(this::showSeriesInfo, 900);
+        }
         if (cn.hongguo.tv.BuildConfig.DEBUG && getIntent().getBooleanExtra("lastEpisode", false)
                 && !episodes.isEmpty()) {
             index = episodes.size() - 1;
