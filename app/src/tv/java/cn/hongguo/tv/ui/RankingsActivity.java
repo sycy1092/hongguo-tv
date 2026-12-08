@@ -5,6 +5,8 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.FrameLayout;
+import android.widget.GridLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import cn.hongguo.tv.api.Api;
@@ -20,7 +22,9 @@ public class RankingsActivity extends TvActivity {
     private final List<List<View>> focusRows = new ArrayList<>();
     private Api api;
     private LibraryRepository library;
-    private LinearLayout categories, boards, results;
+    private LinearLayout categories, boards;
+    private GridLayout results;
+    private int columns = 3;
     private ScrollView resultsScroll;
     private TextView back, status;
     private String category = "series", board = "recommend";
@@ -50,26 +54,41 @@ public class RankingsActivity extends TvActivity {
     private void buildUi() {
         LinearLayout root = TvUi.column(this);
         root.setBackgroundColor(TvUi.BG);
-        root.setPadding(dp(48), dp(24), dp(48), dp(20));
-        LinearLayout header = TvUi.header(this, "排行榜");
-        back = (TextView) header.getChildAt(0);
+        root.setPadding(dp(32), dp(16), dp(32), dp(16));
+        LinearLayout header = TvUi.row(this);
+        back = TvUi.button(this, "‹ 返回", false, this::finish);
+        back.setMinHeight(dp(36));
+        back.setTextSize(15);
         back.setTag("rank-back");
-        root.addView(header);
+        header.addView(back, new LinearLayout.LayoutParams(dp(76), dp(36)));
+        TextView title = TvUi.heading(this, "排行榜", 23);
+        title.setPadding(dp(16), 0, 0, 0);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         categories = TvUi.row(this);
-        categories.setPadding(0, dp(14), 0, dp(6));
-        root.addView(categories);
+        header.addView(categories);
+        root.addView(header, new LinearLayout.LayoutParams(-1, dp(40)));
+        LinearLayout filters = TvUi.row(this);
+        filters.setPadding(0, dp(8), 0, dp(8));
         boards = TvUi.row(this);
-        root.addView(boards);
-        status = TvUi.text(this, "正在加载官方榜单…", 13, TvUi.DIM);
+        filters.addView(boards);
+        status = TvUi.text(this, "正在加载官方榜单…", 12, TvUi.DIM);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        status.setPadding(0, dp(12), 0, dp(12));
-        root.addView(status);
+        status.setPadding(dp(12), 0, 0, 0);
+        status.setSingleLine();
+        status.setEllipsize(TextUtils.TruncateAt.END);
+        status.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        filters.addView(status, new LinearLayout.LayoutParams(0, -1, 1));
+        root.addView(filters, new LinearLayout.LayoutParams(-1, dp(52)));
         resultsScroll = new ScrollView(this);
         resultsScroll.setFocusable(false);
         resultsScroll.setVerticalScrollBarEnabled(false);
-        results = TvUi.column(this);
-        results.setPadding(0, 0, 0, dp(12));
-        resultsScroll.addView(results);
+        results = new GridLayout(this);
+        results.setColumnCount(columns);
+        results.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
+        resultsScroll.addView(results, new ScrollView.LayoutParams(-1, -2));
+        resultsScroll.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (r - l != oldR - oldL) layoutResults();
+        });
         root.addView(resultsScroll, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
         renderControls();
@@ -92,6 +111,7 @@ public class RankingsActivity extends TvActivity {
                 renderControls();
                 load();
             });
+            compactTab(tab);
             tab.setTag("rank-category:" + type[1]);
             categories.addView(tab);
         }
@@ -105,6 +125,7 @@ public class RankingsActivity extends TvActivity {
                 renderControls();
                 load();
             });
+            compactTab(tab);
             tab.setTag("rank-board:" + choice[1]);
             boards.addView(tab);
         }
@@ -112,6 +133,13 @@ public class RankingsActivity extends TvActivity {
         View restored = tag == null ? null : getWindow().getDecorView().findViewWithTag(tag);
         if (restored != null) restored.requestFocus();
         else if (focused != null) boards.findViewWithTag("rank-board:" + board).requestFocus();
+    }
+
+    private void compactTab(TextView tab) {
+        tab.setTextSize(15);
+        tab.setMinHeight(dp(36));
+        tab.setPadding(dp(14), 0, dp(14), 0);
+        tab.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(36)));
     }
 
     private void load() {
@@ -162,7 +190,7 @@ public class RankingsActivity extends TvActivity {
         }
         status.setText(label() + " · 官方排序 · " + rows.size() + " 部");
         for (Api.Series series : rows) results.addView(rankRow(series));
-        linkFocus();
+        layoutResults();
     }
 
     private void showRetry(String message) {
@@ -170,7 +198,28 @@ public class RankingsActivity extends TvActivity {
         status.setText(label() + " · " + message);
         TextView retry = TvUi.button(this, "重新加载榜单", true, this::load);
         retry.setTag("rank-retry");
-        results.addView(retry, new LinearLayout.LayoutParams(dp(180), dp(44)));
+        results.addView(retry);
+        layoutResults();
+    }
+
+    private void layoutResults() {
+        int width = resultsScroll.getWidth();
+        if (width <= 0) return;
+        columns = Math.max(1, Math.min(3, (width + dp(8)) / dp(280)));
+        // Clear explicit old row/column specs before reducing the column count.
+        for (int i = 0; i < results.getChildCount(); i++)
+            results.getChildAt(i).setLayoutParams(new GridLayout.LayoutParams());
+        results.setColumnCount(columns);
+        int cellWidth = (width - dp(8) * (columns - 1)) / columns;
+        for (int i = 0; i < results.getChildCount(); i++) {
+            View item = results.getChildAt(i);
+            GridLayout.LayoutParams params = new GridLayout.LayoutParams(
+                    GridLayout.spec(i / columns), GridLayout.spec(i % columns));
+            params.width = cellWidth;
+            params.height = dp("rank-retry".equals(item.getTag()) ? 44 : 96);
+            params.setMargins(0, 0, i % columns + 1 < columns ? dp(8) : 0, dp(8));
+            item.setLayoutParams(params);
+        }
         linkFocus();
     }
 
@@ -178,53 +227,72 @@ public class RankingsActivity extends TvActivity {
         LinearLayout row = TvUi.row(this);
         row.setId(View.generateViewId());
         row.setTag("rank-item:" + series.seriesId);
-        row.setContentDescription("第 " + series.rank + " 名，" + series.title);
-        row.setPadding(dp(14), dp(10), dp(18), dp(10));
-        TvFocus.applyCard(row, this, 12);
-        TextView rank = TvUi.heading(this, String.valueOf(series.rank), 25);
+        row.setContentDescription("第 " + series.rank + " 名，" + series.title + "，" + series.category + "，" + series.hot);
+        row.setPadding(dp(8), dp(8), dp(10), dp(8));
+        TvFocus.applyCard(row, this, 10);
+        FrameLayout cover = new FrameLayout(this);
+        cover.addView(TvUi.poster(this, series.cover, 50, 68), new FrameLayout.LayoutParams(-1, -1));
+        TextView rank = TvUi.heading(this, String.valueOf(series.rank), 14);
         rank.setGravity(Gravity.CENTER);
-        rank.setTextColor(series.rank <= 3 ? TvUi.ACCENT : TvUi.DIM);
-        row.addView(rank, new LinearLayout.LayoutParams(dp(46), -1));
-        row.addView(TvUi.poster(this, series.cover, 64, 86));
+        rank.setTextColor(series.rank <= 3 ? TvUi.BG : TvUi.TEXT);
+        rank.setBackground(TvFocus.round(this, 5, series.rank <= 3 ? TvUi.ACCENT : 0xE6182438, 0, 0));
+        cover.addView(rank, new FrameLayout.LayoutParams(dp(25), dp(23), Gravity.TOP | Gravity.START));
+        row.addView(cover, new LinearLayout.LayoutParams(dp(50), dp(68)));
         LinearLayout copy = TvUi.column(this);
-        copy.setPadding(dp(20), 0, 0, 0);
-        TextView title = TvUi.heading(this, series.title, 20);
-        title.setSingleLine();
+        copy.setGravity(Gravity.CENTER_VERTICAL);
+        copy.setPadding(dp(10), 0, 0, 0);
+        TextView title = TvUi.heading(this, series.title, 15);
+        title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         copy.addView(title);
         String detail = !series.category.isEmpty() ? series.category
                 : series.episodeCount > 0 ? series.episodeCount + " 集" : "选集与分季";
-        if (!series.hot.isEmpty()) detail += " · " + series.hot;
-        TextView meta = TvUi.text(this, detail, 13, TvUi.ACCENT);
-        meta.setPadding(0, dp(8), 0, dp(6));
+        TextView meta = TvUi.text(this, detail, 11, TvUi.DIM);
+        meta.setSingleLine();
+        meta.setEllipsize(TextUtils.TruncateAt.END);
+        meta.setPadding(0, dp(3), 0, dp(1));
         copy.addView(meta);
-        TextView intro = TvUi.text(this, series.intro, 13, TvUi.DIM);
-        intro.setSingleLine();
-        intro.setEllipsize(TextUtils.TruncateAt.END);
-        copy.addView(intro);
-        row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView heat = TvUi.text(this, series.hot.isEmpty() ? series.intro : series.hot, 11, TvUi.ACCENT);
+        heat.setSingleLine();
+        heat.setEllipsize(TextUtils.TruncateAt.END);
+        if (!TextUtils.isEmpty(heat.getText())) copy.addView(heat);
+        row.addView(copy, new LinearLayout.LayoutParams(0, -1, 1));
         row.setOnClickListener(view -> SeriesDialog.show(this, series, library));
-        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
-        layout.setMargins(0, 0, 0, dp(10));
-        row.setLayoutParams(layout);
         return row;
     }
 
     private void linkFocus() {
         focusRows.clear();
-        focusRows.add(java.util.Collections.singletonList(back));
         List<View> categoryRow = new ArrayList<>(), boardRow = new ArrayList<>();
+        categoryRow.add(back);
         for (int index = 0; index < categories.getChildCount(); index++) categoryRow.add(categories.getChildAt(index));
         for (int index = 0; index < boards.getChildCount(); index++) boardRow.add(boards.getChildAt(index));
         if (!categoryRow.isEmpty()) focusRows.add(categoryRow);
         if (!boardRow.isEmpty()) focusRows.add(boardRow);
-        for (int index = 0; index < results.getChildCount(); index++) focusRows.add(java.util.Collections.singletonList(results.getChildAt(index)));
+        for (int index = 0; index < results.getChildCount(); index += columns) {
+            List<View> row = new ArrayList<>();
+            for (int cell = index; cell < Math.min(index + columns, results.getChildCount()); cell++)
+                row.add(results.getChildAt(cell));
+            focusRows.add(row);
+        }
         TvFocus.linkRows(focusRows);
-        View selected = categories.findViewWithTag("rank-category:" + category);
-        if (selected != null) back.setNextFocusDownId(selected.getId());
         View selectedBoard = boards.findViewWithTag("rank-board:" + board);
-        if (selectedBoard != null && results.getChildCount() > 0)
-            results.getChildAt(0).setNextFocusUpId(selectedBoard.getId());
+        View selectedCategory = categories.findViewWithTag("rank-category:" + category);
+        for (View tab : categoryRow) {
+            tab.setNextFocusUpId(tab.getId());
+            if (selectedBoard != null) tab.setNextFocusDownId(selectedBoard.getId());
+        }
+        for (View tab : boardRow) {
+            if (selectedCategory != null) tab.setNextFocusUpId(selectedCategory.getId());
+            tab.setNextFocusDownId(results.getChildCount() > 0 ? results.getChildAt(0).getId() : tab.getId());
+        }
+        for (int i = 0; i < Math.min(columns, results.getChildCount()); i++)
+            if (selectedBoard != null) results.getChildAt(i).setNextFocusUpId(selectedBoard.getId());
+        if (results.getChildCount() > 0) {
+            int lastRow = (results.getChildCount() - 1) / columns * columns;
+            for (int i = lastRow; i < results.getChildCount(); i++)
+                results.getChildAt(i).setNextFocusDownId(results.getChildAt(i).getId());
+        }
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {

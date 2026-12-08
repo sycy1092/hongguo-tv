@@ -151,6 +151,11 @@ public class PlayerSeasonLiveDeviceTest extends InstrumentationTestCase {
             if(main(condition)) return;
             Thread.sleep(100);
         }
-        fail(message);
+        fail(message + main(() -> {
+            SeasonRepository.Overview overview=(SeasonRepository.Overview)field("seasonOverview");
+            return " [foreground="+field("foreground")+",index="+field("index")+",prepared="+field("prepared")
+                    +",busy="+field("overviewBusy")+",requested="+field("showSeasonsWhenReady")
+                    +",error="+field("overviewError")+",seasons="+(overview==null?-1:overview.items.size())+"]";
+        }));
     }
 }

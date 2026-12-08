@@ -187,6 +187,20 @@ public class PlayerSeasonDeviceTest extends InstrumentationTestCase {
         });
     }
 
+    public void testEpisodeChoiceKeepsOldSurfaceUntilReplacementFileIsReady() {
+        main(() -> {
+            MediaPlayer old = (MediaPlayer) field("player");
+            invoke("play", new Class<?>[]{int.class}, 1);
+            assertSame("Selecting an uncached episode must retain the displayed decoder while downloading", old, field("player"));
+            assertFalse("The held decoder must not keep playing", old.isPlaying());
+            assertEquals("The held old episode must not be treated as the selected episode", false, field("prepared"));
+            invoke("flushProgress", new Class<?>[0]);
+            WatchRecord saved = HistoryStore.get(player).find((String)field("playbackOwner"), SOURCE);
+            assertNotNull(saved); assertEquals(1, saved.episode); assertEquals(4321L, saved.position);
+            return null;
+        });
+    }
+
     public void testPreparedNextStartsOnlyAfterEndAndWhenAutoplayEnabled() {
         main(() -> {
             set("capIndex",1); set("seasonOverview",overview()); set("nextTarget",target());

@@ -81,4 +81,39 @@ public final class MobilePlaybackDeviceTest extends InstrumentationTestCase {
             if(index==0)cn.hongguo.tv.ui.SeasonScreenshots.capture(getInstrumentation(),"mobile-episode54");
         }
     }
+
+    public void testNextRealEpisodePreloadsAndStartsFromThePreparedFile()throws Exception {
+        android.content.Context context=getInstrumentation().getTargetContext();
+        assertTrue(context.getPackageName().endsWith(".qa"));
+        assertFalse("Anonymous QA only",Account.load(context).loggedIn());
+        ((AudioManager)context.getSystemService(android.content.Context.AUDIO_SERVICE)).setStreamVolume(AudioManager.STREAM_MUSIC,0,0);
+        String series="7663491547907755033";
+        Api api=new Api(context);JSONArray all=Api.parseEpisodes(api.episodes(series),series),selected=new JSONArray();
+        for(int n:new int[]{54,55}) for(int i=0;i<all.length();i++)if(all.getJSONObject(i).optInt("num")==n)selected.put(all.getJSONObject(i));
+        assertEquals(2,selected.length());
+        player=(PlayerActivity)getInstrumentation().startActivitySync(PlayerActivity.intent(context,series,"预加载实流验收","",selected.toString())
+                .putExtra(PlayerActivity.EXTRA_START_INDEX,0).putExtra("start_position_ms",0L).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        long deadline=System.currentTimeMillis()+90000;Object ready=null;
+        while(System.currentTimeMillis()<deadline){
+            ready=main(()->{Object job=field("nextEpisodeLoad");if(job==null)return null;try{java.lang.reflect.Field f=job.getClass().getDeclaredField("file");f.setAccessible(true);return f.get(job);}catch(Exception e){throw new AssertionError(e);}});
+            if(ready!=null)break;Thread.sleep(50);
+        }
+        assertNotNull("Next real episode was not prepared during playback",ready);assertTrue(((java.io.File)ready).length()>0);
+        main(()->{
+            try {
+                // Any redundant API lookup after the warm file is ready fails.
+                java.lang.reflect.Field signer=Api.class.getDeclaredField("signerAdapter");signer.setAccessible(true);
+                signer.set(field("api"),(cn.hongguo.tv.net.Http.Signer)(url,headers,body)->{throw new java.io.IOException("Unexpected lookup after prefetch");});
+                java.lang.reflect.Field at=PlayerActivity.class.getDeclaredField("requestedStartPosition");at.setAccessible(true);at.setLong(player,0);
+                java.lang.reflect.Method play=PlayerActivity.class.getDeclaredMethod("play",int.class);play.setAccessible(true);play.invoke(player,1);
+            } catch(Exception e){throw new AssertionError(e);} return null;
+        });
+        long started=android.os.SystemClock.uptimeMillis();boolean decoded=false;
+        while(android.os.SystemClock.uptimeMillis()-started<5000){
+            decoded=main(()->{MediaPlayer media=(MediaPlayer)field("player");try{return (Integer)field("index")==1&&(Boolean)field("prepared")&&media!=null&&media.isPlaying()&&media.getVideoWidth()>0&&media.getCurrentPosition()>200;}catch(IllegalStateException e){return false;}});
+            if(decoded)break;Thread.sleep(20);
+        }
+        assertTrue("Prepared real next episode failed to decode without another lookup",decoded);
+        android.util.Log.i("HgPrefetchQA","realPreparedHandoffMs="+(android.os.SystemClock.uptimeMillis()-started));
+    }
 }

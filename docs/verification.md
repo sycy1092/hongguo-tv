@@ -1,3 +1,28 @@
+# TV 1.3.15 排行榜布局验收
+
+2026-12-06。排行榜从单列大卡改为三列紧凑网格，标题/分类和榜单/状态各占一行。MuMu Android 15 的 2560×1440 窗口实际完整显示 12 部作品，长标题保留两行，季信息与推荐数没有纵向裁切。窗口变窄按可用宽度减少列数。
+
+- 6 项排行榜设备回归通过，包含首屏 12 项可见、长标题文字高度、左右同排/上下同列、滚动到第 50 名、末排边界与返回筛选区；原切榜竞态、错误/空榜重试及首页返回焦点保持通过。
+- 1 项实际榜单界面检查通过：请求和渲染均为 50 部，逐项比对同次官方响应顺序，首屏至少 12 项完整可见，点开第一部加载到可播放集列表，关闭详情恢复原卡片焦点。真实窗口截图位于 `_work/rank-grid.png`，测试结果为 `_work/rank-layout-final-device.txt`。
+- 138 项 JVM 单测与 8 项发布工具测试通过，Debug、AndroidTest、正式 Release、R8 与完整 lintRelease 通过；lint 无 error，20 项既有 warning。
+- 正式 1.3.15/code31 使用原包名与原签名，ARM64/ARM32 均包含。MuMu 覆盖安装前后 13 个应用数据文件与历史内容摘要一致，设备实际安装字节与构建一致。APK 3192712 字节，SHA-256 `00982c051b8e546ba096029d06b91ecfcff79b8ada4ea9f96c9632f585304dcf`。本轮没有实体电视验证。
+
+# TV 1.3.14 切集预加载验收
+
+2026-12-06。版本 1.3.14 / code 30，正式包名 `cn.hongguo.tv`、原签名不变，同时包含 ARM64 与 ARM32。APK 为 3191768 字节，SHA-256 `ee850c73429fc748ac9e6054fb80da16454f0fb5b64ef6e179c8bfa2b7c794fa`。
+
+- 已复现旧行为：选择未缓存集时旧 decoder 立即变为 null；新增 Activity 断言先失败，修复后通过。切集改为保留并暂停旧 decoder，下载完成才交接，旧进度不归到新集。
+- MuMu Android 15 的隔离用户 10 / `cn.hongguo.tv.qa` 上，预加载 7 项、季切换 6 项、生命周期 7 项、遥控控制 5 项，合计 25 项通过。预加载使用本地受控慢 HTTP、真实 H.264 解码与 PixelCopy，覆盖缓存复用、接管在途下载且只下载一次、原画面非黑且稳定、晚回调丢弃、换画质、自然完成、关闭连播和退出取消。版本递增后又跑过 7 项预加载回归，全部通过。
+- 实际观察到自然完成时进度从 11013ms 回退到 100ms，时长仍为 12000ms，完成回调已触发；用最近运行采样校验 EOS 后恢复自动切集，关闭连播时仍正确保存总时长。新增 6 项 JVM 用例覆盖正常结束、EOS 回退、过早回调、仍播放、过期/不同媒体、seek 重置与倍速。
+- 4 项真实片源测试通过：第 54/55/70 集真实播放、主源失败后官方备用地址解码、可播放轨道、下一集预加载复用。预加载后阻断重新取视频模型，54→55 集仍在约 238ms 内开始真实播放；该时间只代表本次模拟器条件。
+- 另一个真实跨季用例通过了第一季第 79 集→第二季第 1 集和 Activity 重建，后续全部季菜单未完成；再次独立运行在播放开始前就读取失败。只读探针确认详情返回 code=0，搜索接口返回 code=101144 且没有 search_tabs。这一整项未计为通过，不把外部失败隐藏为成功。
+- 全部 138 项 JVM 单测、8 项发布合同测试通过。Debug、AndroidTest、正式 Release、R8 与完整 lintRelease 构建通过；lint 无 error，20 项既有 warning。测试媒体不进入正式包。
+- MuMu 正式包原签名覆盖安装成功，安装 APK 字节与正式构建完全一致；安装前后 13 个应用数据文件、1 条历史及空收藏/待上传队列摘要一致。主用户没有账号文件，本轮未导入或替换账号，保留用户 11 的扫码 QA 数据。没有连接华为或实体电视，不将模拟器结果当作实体电视验收。
+
+本地证据位于 `_work/issue4-red-device.txt`、`_work/issue4-completion-evidence.txt`、`_work/issue4-regression.txt`、`_work/issue4-live.txt`、`_work/issue4-final-device.txt`、`_work/issue4-season-transport.txt`、`_work/issue4-package.json` 与 `_work/tv-upgrade/preservation.json`。
+
+测试媒体可用 `ffmpeg -f lavfi -i testsrc2=s=160x90:r=20 -t 12 -c:v libx264 -preset ultrafast -crf 32 -pix_fmt yuv420p -an -movflags +faststart app/src/androidTest/assets/prefetch-fixture.mp4` 重建。隔离用户 10 是 managed profile，以 `am start-user -w 10` 启动，使用 `am instrument --user 10`；不要切换主用户或清理正式账号。
+
 # TV 1.3.13 登录组件与遥控键盘验收
 
 2026-12-02。版本 1.3.13 / code 29，正式包仍使用 `cn.hongguo.tv` 原签名，APK SHA-256 为 `b30715b7a7c0cfd44a4e28d96229280a7553829f36007df6949a9ff8367f4b57`。

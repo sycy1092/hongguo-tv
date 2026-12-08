@@ -6,7 +6,8 @@ import android.content.Intent;
 import android.test.InstrumentationTestCase;
 import android.view.KeyEvent;
 import android.view.View;
-import android.widget.LinearLayout;
+import android.view.ViewGroup;
+import android.graphics.Rect;
 import android.widget.TextView;
 import cn.hongguo.tv.account.Account;
 import java.lang.reflect.Field;
@@ -36,12 +37,69 @@ public class RankingsDeviceTest extends InstrumentationTestCase {
         } finally { super.tearDown(); }
     }
 
-    private void open() {
+    private void open() { open(1); }
+
+    private void open(int count) {
         rankings = (RankingsFixtureActivity) getInstrumentation().startActivitySync(
                 new Intent(getInstrumentation().getTargetContext(), RankingsFixtureActivity.class)
+                        .putExtra("fixture_count", count)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
         activity = rankings;
         waitFor("默认系列剧推荐榜未显示", () -> title().contains("series/recommend"));
+    }
+
+    public void testDenseGridShowsTwelveAndRemoteReachesAllFifty() {
+        open(50);
+        waitFor("首屏没有完整显示 12 部作品", () -> main(() -> {
+            int visible = 0; Rect bounds = new Rect();
+            for (int i = 0; i < results().getChildCount(); i++) {
+                View card = results().getChildAt(i);
+                if (card.getGlobalVisibleRect(bounds) && bounds.width() == card.getWidth()
+                        && bounds.height() == card.getHeight()) visible++;
+            }
+            return visible >= 12;
+        }));
+        assertEquals(50, (int) main(() -> results().getChildCount()));
+        assertTrue("长标题卡片的文字被裁切", main(() -> textFits(results().getChildAt(0))));
+        main(() -> results().getChildAt(0).requestFocus());
+        getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+        waitFor("右键未到第二名", () -> main(() -> rankings.getCurrentFocus() == results().getChildAt(1)));
+        getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+        waitFor("下键未保持同列到第五名", () -> main(() -> rankings.getCurrentFocus() == results().getChildAt(4)));
+        getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);
+        waitFor("上键未返回第二名", () -> main(() -> rankings.getCurrentFocus() == results().getChildAt(1)));
+        getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+        for (int i = 0; i < 16; i++) getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+        waitFor("未能滚动到最后一排的第 50 名", () -> main(() -> {
+            View last=results().getChildAt(49);Rect bounds=new Rect();
+            return rankings.getCurrentFocus()==last && last.getGlobalVisibleRect(bounds)
+                    && bounds.height()==last.getHeight();
+        }));
+        getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+        assertTrue(main(() -> rankings.getCurrentFocus() == results().getChildAt(49)));
+        for (int i = 0; i < 16; i++) getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);
+        getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);
+        waitFor("首排向上没有回到榜单选择", () -> focusIs("rank-board:recommend"));
+        getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);
+        waitFor("榜单选择向上没有回到当前分类", () -> focusIs("rank-category:series"));
+        getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+        waitFor("分类向左不能到返回按钮", () -> focusIs("rank-back"));
+    }
+
+    private boolean textFits(View view) {
+        if (view instanceof TextView) {
+            TextView text = (TextView) view;
+            if (text.getLayout() == null) return false;
+            int lines = Math.min(text.getMaxLines(), text.getLayout().getLineCount());
+            int required = text.getLayout().getLineBottom(lines - 1);
+            int available = text.getHeight() - text.getCompoundPaddingTop() - text.getCompoundPaddingBottom();
+            return required <= available;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) if (!textFits(group.getChildAt(i))) return false;
+        }
+        return true;
     }
 
     public void testSeriesBoardsAndRemoteCanReachTheRankedResult() {
@@ -140,9 +198,9 @@ public class RankingsDeviceTest extends InstrumentationTestCase {
         }
     }
 
-    private LinearLayout results() { return (LinearLayout) field("results"); }
+    private ViewGroup results() { return (ViewGroup) field("results"); }
     private String title() {
-        return main(() -> results().getChildCount() == 1
+        return main(() -> results().getChildCount() > 0
                 && results().getChildAt(0).getContentDescription() != null
                 ? results().getChildAt(0).getContentDescription().toString() : "");
     }

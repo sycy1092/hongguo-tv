@@ -6,7 +6,7 @@ import android.graphics.Rect;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
-import android.widget.LinearLayout;
+import android.view.ViewGroup;
 import cn.hongguo.tv.account.Account;
 import cn.hongguo.tv.sign.RequestSigner;
 import cn.hongguo.tv.ui.RankingsActivity;
@@ -60,7 +60,7 @@ public class RankingsLiveDeviceTest extends InstrumentationTestCase {
         try {
             Field property = RankingsActivity.class.getDeclaredField("results");
             property.setAccessible(true);
-            LinearLayout results = (LinearLayout) property.get(activity);
+            ViewGroup results = (ViewGroup) property.get(activity);
             waitFor("真实排行榜请求未结束", () -> activity.returned != null && main(() -> results.getChildCount() > 0));
             List<Api.Series> expected = activity.returned;
             assertTrue("真实榜单没有可用条目", expected.size() > 0 && expected.size() <= 50);
@@ -86,6 +86,26 @@ public class RankingsLiveDeviceTest extends InstrumentationTestCase {
                         && visible.left >= 0 && visible.right <= activity.getResources().getDisplayMetrics().widthPixels
                         && first.getContentDescription().toString().startsWith("第 1 名");
             }));
+            waitFor("真实首屏未完整显示 12 部作品", () -> main(() -> {
+                int visible=0;Rect bounds=new Rect();
+                for(int i=0;i<results.getChildCount();i++){
+                    View card=results.getChildAt(i);
+                    if(card.getGlobalVisibleRect(bounds)&&bounds.width()==card.getWidth()&&bounds.height()==card.getHeight())visible++;
+                }
+                return visible>=Math.min(12,expected.size());
+            }));
+            main(() -> results.getChildAt(0).requestFocus());
+            // Capture this Activity's actual window; emulator apps may use separate displays.
+            Thread.sleep(1200);
+            main(() -> {
+                View decor=activity.getWindow().getDecorView();
+                android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(decor.getWidth(),decor.getHeight(),android.graphics.Bitmap.Config.ARGB_8888);
+                decor.draw(new android.graphics.Canvas(bitmap));
+                try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(activity.getFilesDir(),"rank-grid.png"))){
+                    if(!bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out))throw new AssertionError("Screenshot failed");
+                }catch(java.io.IOException error){throw new AssertionError(error);}finally{bitmap.recycle();}
+                return null;
+            });
             main(() -> { View first = results.getChildAt(0); first.requestFocus(); return first.performClick(); });
             waitFor("系列剧入口没有实际载入可选的第一集", () -> {
                 AccessibilityNodeInfo root = getInstrumentation().getUiAutomation().getRootInActiveWindow();

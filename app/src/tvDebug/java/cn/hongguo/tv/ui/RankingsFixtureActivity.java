@@ -45,11 +45,18 @@ public final class RankingsFixtureActivity extends RankingsActivity {
     }
 
     private List<Api.Series> result(String title) {
+        java.util.ArrayList<Api.Series> result = new java.util.ArrayList<>();
+        int count = Math.max(1, Math.min(50, getIntent().getIntExtra("fixture_count", 1)));
+        for (int i = 0; i < count; i++) {
         Api.Series series = new Api.Series();
-        series.seriesId = "9913377000000000081";
-        series.title = title;
+        series.seriesId = new java.math.BigInteger("9913377000000000081").add(java.math.BigInteger.valueOf(i)).toString();
+        series.title = title + (count > 1 ? " 长标题验证：更新到最新一季" : "");
         series.episodeCount = 12;
-        series.rank = 1;
-        return Collections.singletonList(series);
+        series.rank = i + 1;
+        series.category = "漫剧 · 更新至第11季 · 玄幻";
+        series.hot = "983万推荐";
+        result.add(series);
+        }
+        return result;
     }
 }

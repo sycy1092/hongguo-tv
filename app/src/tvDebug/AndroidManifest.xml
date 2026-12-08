@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <application android:label="红果TV验收" android:usesCleartextTraffic="true" tools:replace="android:label,android:usesCleartextTraffic">
+        <activity android:name="cn.hongguo.tv.ui.PrefetchPlayerFixtureActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name="cn.hongguo.tv.ui.FeaturedFallbackFixtureActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name="cn.hongguo.tv.ui.SeasonPlayerFixtureActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name="cn.hongguo.tv.ui.SearchFixtureActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false" android:screenOrientation="landscape" />
