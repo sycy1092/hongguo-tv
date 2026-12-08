@@ -550,6 +550,22 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         return best;
     }
 
+    /** 后台补季列表；加载完原地刷新面板，季 tab 自己长出来。 */
+    private void loadSeasonsAsync() {
+        if (seasonLoading.contains(seriesId)) return;
+        new Thread(() -> {
+            List<SeasonRepository.Season> found = loadSeasons();
+            final List<SeasonRepository.Season> value = found;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                seasons = value == null ? new ArrayList<>() : value;
+                seasonsLoaded = value != null && !value.isEmpty();
+                seasonIndex = Math.max(1, seasonIndexOf(seriesId));
+                refreshPicker();
+            });
+        }, "phone-seasons").start();
+    }
+
     /** 原地刷新选集面板内容；弹窗没开才重新打开。 */
     private void refreshPicker() {
         if (pickerDialog != null && pickerDialog.isShowing()) {
@@ -834,25 +850,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private void showEpisodePicker() {
         if (episodes.isEmpty()) return;
         ui.removeCallbacks(hideControls);
-        if (!seasonsLoaded) {
-            statusView.setVisibility(View.VISIBLE);
-            statusView.setText("正在读取全部季…");
-            new Thread(() -> {
-                List<SeasonRepository.Season> found = loadSeasons();
-                final List<SeasonRepository.Season> value = found;
-                ui.post(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    seasons = value == null ? new ArrayList<>() : value;
-                    seasonsLoaded = value != null && !value.isEmpty();
-                    seasonIndex = Math.max(1, seasonIndexOf(seriesId));
-                    if (statusView.getText().toString().startsWith("正在读取全部季")) {
-                        statusView.setVisibility(View.GONE);
-                    }
-                    showEpisodePicker();
-                });
-            }, "phone-seasons").start();
-            return;
-        }
+        // 不再等季列表：先把面板弹出来（当前季的集数立刻可选），季信息在后台补。
+        if (!seasonsLoaded) loadSeasonsAsync();
 
         Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -902,6 +901,11 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         hint.setPadding(0, PhoneUi.dp(this, 4), 0, 0);
         panel.addView(hint);
 
+        if (!seasonsLoaded) {
+            TextView loading = PhoneUi.text(this, "正在读取全部季…", 11, PhoneUi.DIM);
+            loading.setPadding(0, PhoneUi.dp(this, 8), 0, 0);
+            panel.addView(loading);
+        }
         if (seasons != null && seasons.size() > 1) {
             // 季多时横向滑动：每季固定 wrap_content（单行不压缩），第 6 季以后滑过去就能选。
             android.widget.HorizontalScrollView bar = new android.widget.HorizontalScrollView(this);
