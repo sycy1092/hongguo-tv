@@ -461,6 +461,9 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         bottomBar.setVisibility(visible ? View.VISIBLE : View.GONE);
         if (visible) scheduleHide();
         else ui.removeCallbacks(hideControls);
+        // 控制条显隐同步切换状态栏，并重算画面尺寸。
+        applySystemBars();
+        applyStage();
     }
 
     private void scheduleHide() {
@@ -1293,7 +1296,9 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     private void applySystemBars() {
         android.view.View decor = getWindow().getDecorView();
-        if (fullscreen) {
+        // 控制条隐藏时沉浸全屏，点屏幕弹出控制条时把状态栏放出来（看时间/电量）。
+        boolean controlsShowing = topBar != null && topBar.getVisibility() == View.VISIBLE;
+        if (!controlsShowing) {
             decor.setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
                     | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                     | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY

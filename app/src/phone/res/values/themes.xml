@@ -11,7 +11,6 @@
     </style>
 
     <style name="PhonePlayerTheme" parent="PhoneTheme">
-        <item name="android:windowFullscreen">true</item>
         <item name="android:windowBackground">#000000</item>
         <item name="android:colorBackground">#000000</item>
     </style>
