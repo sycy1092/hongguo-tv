@@ -864,7 +864,11 @@ public final class Api {
 
     /** 季发现用的有界搜索，搜索结果仅作为待核对官方详情的候选。 */
     public List<Series> seasonSearch(String query) throws IOException {
-        return SeasonSearch.find(query, q -> get("/reading/bookapi/search/tab/v", q));
+        return seasonSearch(query, 4);
+    }
+
+    public List<Series> seasonSearch(String query, int maxPages) throws IOException {
+        return SeasonSearch.find(query, q -> get("/reading/bookapi/search/tab/v", q), maxPages);
     }
 
     /** 官方季身份；批量响应可省略集列表，匹配成员由仓库补单剧详情。 */

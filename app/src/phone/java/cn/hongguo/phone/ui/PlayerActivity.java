@@ -653,20 +653,26 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private void warmSeasons() {
         if (seriesId == null || seriesId.isEmpty()) return;
         if (readSeasonCache(seriesId) != null) return;
-        new Thread(() -> {
-            try {
-                List<SeasonRepository.Season> value = loadSeasons();
-                if (value != null && value.size() > 1) {
-                    ui.post(() -> {
-                        if (!isFinishing() && !isDestroyed()) {
-                            seasons = value;
-                            seasonsLoaded = true;
-                        }
-                    });
+        // 起播和预缓存正在抢带宽：季列表晚 25 秒再查，而且只跑轻量版（1 页搜索、并发 2）。
+        ui.postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (player == null || !player.isPlaying()) return;
+            if (readSeasonCache(seriesId) != null) return;
+            new Thread(() -> {
+                try {
+                    List<SeasonRepository.Season> value = loadSeasonsLight();
+                    if (value != null && value.size() > 1) {
+                        ui.post(() -> {
+                            if (!isFinishing() && !isDestroyed()) {
+                                seasons = value;
+                                seasonsLoaded = true;
+                            }
+                        });
+                    }
+                } catch (Exception ignored) {
                 }
-            } catch (Exception ignored) {
-            }
-        }, "warm-seasons").start();
+            }, "warm-seasons").start();
+        }, 25_000L);
     }
 
     /** DEBUG：季识别的每一步写进 files/season-debug.txt，手机上看不到 logcat 时用它定位。 */
@@ -679,7 +685,35 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     /** 逐季拉单剧详情补齐官方字段，再按季号收进列表。 */
+    /** 预热用：只跑轻量详情，结果同样写缓存，之后打开选集直接命中。 */
+    private List<SeasonRepository.Season> loadSeasonsLight() {
+        if (!seasonLoading.add(seriesId)) {
+            for (int i = 0; i < 150; i++) {
+                List<SeasonRepository.Season> running = seasonMemory.get(seriesId);
+                if (running != null) return running;
+                try { Thread.sleep(100); } catch (InterruptedException ignored) { break; }
+            }
+            return new java.util.ArrayList<>();
+        }
+        try {
+            List<SeasonRepository.Season> found = loadSeasonsByDetail(true);
+            if (found != null && found.size() > 1) {
+                seasonMemory.put(seriesId, found);
+                writeSeasonCache(seriesId, found);
+                seasonLog("light items=" + found.size());
+            }
+            return found == null ? new java.util.ArrayList<>() : found;
+        } finally {
+            seasonLoading.remove(seriesId);
+        }
+    }
+
     private List<SeasonRepository.Season> loadSeasonsByDetail() {
+        return loadSeasonsByDetail(false);
+    }
+
+    /** light=true：只翻一页搜索、不补搜、并发 2，用于播放中的预热，避免抢视频带宽。 */
+    private List<SeasonRepository.Season> loadSeasonsByDetail(boolean light) {
         List<SeasonRepository.Season> out = new java.util.ArrayList<>();
         try {
             cn.hongguo.tv.api.SeasonMatcher.Metadata current = singleMetadata(seriesId);
@@ -694,12 +728,12 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     + " season=" + current.seasonIndex + " multi=" + current.multiSeason
                     + " kind=" + current.contentType + " actors=" + current.actors.size());
             if (query.isEmpty()) { seasonLog("detail: query empty"); return out; }
-            List<Api.Series> hits = api.seasonSearch(query);
+            List<Api.Series> hits = api.seasonSearch(query, light ? 1 : 4);
             seasonLog("detail: search [" + query + "] hits=" + (hits == null ? -1 : hits.size())
                     + " diag=" + cn.hongguo.tv.api.SeasonSearch.lastDiagnostics);
             // 长标题（剧名+副标题）搜索会被泛化，召回一堆别家剧；再拿分隔符前的前缀补一轮。
             String shortened = cn.hongguo.tv.api.SeasonMatcher.discoveryQuery(currentTitle);
-            if (!shortened.isEmpty() && !shortened.equals(query)) {
+            if (!light && !shortened.isEmpty() && !shortened.equals(query)) {
                 try {
                     List<Api.Series> extra = api.seasonSearch(shortened);
                     seasonLog("detail: search2 [" + shortened + "] hits="
@@ -728,14 +762,14 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 cn.hongguo.tv.api.SeasonMatcher.Title row =
                         cn.hongguo.tv.api.SeasonMatcher.parseTitle(hit.title);
                 if (row.index > 0 && titleKey(row.base).equals(currentKey)) family.add(hit);
-                if (family.size() >= 24) break;
+                if (family.size() >= (light ? 6 : 24)) break;
             }
             seasonLog("detail: family=" + family.size());
 
             // 并发拉详情：串行拉几十条会让「播完本季」等太久。
             final cn.hongguo.tv.api.SeasonMatcher.Metadata currentMeta = current;
             java.util.concurrent.ExecutorService pool =
-                    java.util.concurrent.Executors.newFixedThreadPool(4);
+                    java.util.concurrent.Executors.newFixedThreadPool(light ? 2 : 4);
             java.util.List<java.util.concurrent.Future<cn.hongguo.tv.api.SeasonMatcher.Metadata>> tasks =
                     new java.util.ArrayList<>();
             for (final Api.Series hit : family) {

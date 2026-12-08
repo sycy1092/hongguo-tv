@@ -19,10 +19,16 @@ public final class SeasonSearch {
     private SeasonSearch() { }
 
     public static List<Api.Series> find(String query, Source source) throws IOException {
+        return find(query, source, 4);
+    }
+
+    /** maxPages=1 时只翻第一页，用于「预热」这类不能抢带宽的场景。 */
+    public static List<Api.Series> find(String query, Source source, int maxPages) throws IOException {
         if (query == null || query.trim().isEmpty() || query.length() > 80 || source == null) throw SeasonMatcher.unavailable();
         List<Api.Series> out = new ArrayList<>(); Set<String> seen = new HashSet<>();
         String offset = "0", passback = "", searchId = "";
-        for (int page = 0; page < 4; page++) {
+        int pages = Math.max(1, Math.min(12, maxPages));
+        for (int page = 0; page < pages; page++) {
             Map<String, String> q = new LinkedHashMap<>();
             q.put("query", query); q.put("tab_name", "feed"); q.put("tab_type", "29"); q.put("search_source", "1");
             q.put("offset", offset); q.put("count", "0"); q.put("use_correct", "false");
