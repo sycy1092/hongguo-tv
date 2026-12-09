@@ -144,7 +144,10 @@ public class MineActivity extends Activity {
         account = Account.load(this);
         boolean loggedIn = account.loggedIn();
         status.setText(loggedIn
-                ? "已登录 " + account.displayName() + " · 手机和电视的收藏、历史、预约同一份"
+                ? "已登录 " + account.displayName()
+                    + (library.error() == null || library.error().isEmpty()
+                        ? " · 手机和电视的收藏、历史、预约同一份"
+                        : " · 同步失败：" + library.error())
                 : "未登录：可以先随便看；登录后收藏、历史和预约才会同步");
 
         renderAccountRow(loggedIn);
