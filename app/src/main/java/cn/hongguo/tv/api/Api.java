@@ -878,6 +878,48 @@ public final class Api {
         return SeasonSearch.find(query, q -> get("/reading/bookapi/search/tab/v", q), maxPages);
     }
 
+    /**
+     * 官方「系列剧」单元：plan/v 里 cell_name=系列剧（或 show_type=547）的 video_data。
+     * 原版 App 的选集面板就读这里，一项带 season_index / episode_cnt / 热度，不需要搜索。
+     * 少了 from=single_col_same_ip_series 会被风控挡下（code 101116）。
+     */
+    public JSONArray seasonCell(String seriesId) throws IOException {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("scene", "10");
+        q.put("book_id", seriesId);
+        q.put("filter_ids", seriesId);
+        q.put("offset", "0");
+        q.put("current_chapter_num", "0");
+        q.put("total_chapter_num", "0");
+        q.put("bookstore_tab", "0");
+        q.put("bookstore_tab_type", "0");
+        q.put("search_middle_page_version", "0");
+        q.put("is_horizontal_screen", "false");
+        q.put("new_search_middle_page", "false");
+        q.put("from", "single_col_same_ip_series");
+        JSONObject raw = get("/reading/bookapi/plan/v", q);
+        if (raw == null || raw.optInt("code", 0) != 0) return new JSONArray();
+        JSONArray cells = raw.optJSONArray("data");
+        JSONArray rows = new JSONArray();
+        if (cells == null) return rows;
+        for (int i = 0; i < cells.length(); i++) {
+            JSONObject cell = cells.optJSONObject(i);
+            if (cell == null) continue;
+            boolean seriesCell = "系列剧".equals(cell.optString("cell_name", ""))
+                    || cell.optInt("show_type", 0) == 547;
+            if (!seriesCell) continue;
+            JSONArray videos = cell.optJSONArray("video_data");
+            if (videos == null) continue;
+            for (int k = 0; k < videos.length(); k++) {
+                JSONObject row = videos.optJSONObject(k);
+                if (row == null) continue;
+                String sid = row.optString("series_id", "");
+                if (!sid.isEmpty() && sid.matches("\\d{8,24}")) rows.put(row);
+            }
+        }
+        return rows;
+    }
+
     /** 官方季身份；批量响应可省略集列表，匹配成员由仓库补单剧详情。 */
     public Map<String, SeasonMatcher.Metadata> seasonDetails(List<String> seriesIds) throws IOException {
         Map<String, SeasonMatcher.Metadata> out = new LinkedHashMap<>();

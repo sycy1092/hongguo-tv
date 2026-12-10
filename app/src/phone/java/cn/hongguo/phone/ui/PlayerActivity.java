@@ -517,7 +517,15 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         List<SeasonRepository.Season> best = new java.util.ArrayList<>();
         SeasonRepository repository = new SeasonRepository(api);
         seasonLog("== loadSeasons sid=" + seriesId + " title=" + seriesTitle);
-        // 先走最快的一条：搜索 + 同族候选并发详情（有缓存时几乎瞬时）。
+        // 官方「系列剧」单元一次给全（带季号/集数），优先用它，不会因为搜索分页丢季。
+        List<SeasonRepository.Season> official = cn.hongguo.tv.cache.SeasonCell.read(api, seriesId);
+        seasonLog("official cell=" + official.size());
+        if (official.size() > 1) {
+            seasonMemory.put(seriesId, official);
+            writeSeasonCache(seriesId, official);
+            return official;
+        }
+        // 回退：搜索 + 同族候选并发详情（有缓存时几乎瞬时）。
         List<SeasonRepository.Season> detailed = loadSeasonsByDetail();
         seasonLog("detail items=" + detailed.size());
         if (detailed.size() > 1) {

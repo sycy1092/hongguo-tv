@@ -860,11 +860,18 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         new Thread(() -> {
             try {
                 SeasonRepository.Overview fetched;
-                try {
-                    fetched = seasons.overview(ticket.seriesId, refresh);
-                } catch (Exception official) {
-                    // 官方详情读不到时按标题家族再找一次，别让「全部季」直接报错。
-                    fetched = seasons.overviewByTitle(ticket.seriesId, seasonTitle);
+                // 官方「系列剧」单元一次给全，优先用它，不会因为搜索分页丢季。
+                List<SeasonRepository.Season> cell =
+                        cn.hongguo.tv.cache.SeasonCell.read(api, ticket.seriesId);
+                if (cell.size() > 1) {
+                    fetched = SeasonRepository.Overview.of(ticket.seriesId, cell, "official-cell");
+                } else {
+                    try {
+                        fetched = seasons.overview(ticket.seriesId, refresh);
+                    } catch (Exception official) {
+                        // 官方详情读不到时按标题家族再找一次，别让「全部季」直接报错。
+                        fetched = seasons.overviewByTitle(ticket.seriesId, seasonTitle);
+                    }
                 }
                 final SeasonRepository.Overview result = fetched;
                 ui.post(() -> {

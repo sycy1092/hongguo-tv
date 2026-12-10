@@ -65,6 +65,19 @@ public final class SeasonRepository {
     }
 
     public static final class Overview {
+        /** 给「官方系列剧单元」这类外部已解析好的列表用。 */
+        public static Overview of(String seriesId, List<Season> items, String source) {
+            Season current = null, next = null;
+            for (Season item : items) {
+                if (item.series.seriesId.equals(seriesId)) current = item;
+            }
+            int nextNumber = current == null ? 0 : current.number + 1;
+            for (Season item : items) {
+                if (item.number == nextNumber) next = item;
+            }
+            return new Overview(seriesId, "ready", source, items, current, next, false);
+        }
+
         public final String seriesId, status, source;
         public final List<Season> items;
         public final Season current, next;
