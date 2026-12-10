@@ -18,7 +18,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayList;
-import java.util.Base64;
+import android.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -218,9 +218,9 @@ public final class DeviceRegistration {
             connection.setRequestProperty("X-SS-DP", "8662");
             connection.setRequestProperty("X-SS-REQ-TICKET", String.valueOf(milliseconds));
             connection.setRequestProperty("X-Khronos", String.valueOf(milliseconds / 1000));
-            connection.setRequestProperty("X-Argus", Base64.getEncoder().encodeToString(
+            connection.setRequestProperty("X-Argus", Base64.encodeToString(
                     new byte[]{(byte) ((milliseconds / 1000) >>> 24), (byte) ((milliseconds / 1000) >>> 16),
-                            (byte) ((milliseconds / 1000) >>> 8), (byte) (milliseconds / 1000)}));
+                            (byte) ((milliseconds / 1000) >>> 8), (byte) (milliseconds / 1000)}, Base64.NO_WRAP));
             connection.setRequestProperty("X-TT-Request-Tag", "t=0;n=1");
             connection.setRequestProperty("Log-Encode-Type", "gzip");
             connection.setRequestProperty("Passport-SDK-Version", "60755");

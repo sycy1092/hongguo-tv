@@ -483,7 +483,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private String previewSeasonId;
     private List<Episode> previewEpisodes;
     private static final java.util.Set<String> seasonLoading =
-            java.util.concurrent.ConcurrentHashMap.newKeySet();
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
 
     private List<SeasonRepository.Season> loadSeasons() {
         // 同一步剧只查一次：预热和打开选集可能同时进来，第二个直接等第一个的结果。
@@ -1635,6 +1635,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     private void applySpeed(MediaPlayer media) {
         if (media == null) return;
+        // setPlaybackParams / PlaybackParams 是 Android 6（API 23）才有的。
+        if (android.os.Build.VERSION.SDK_INT < 23) return;
         try {
             media.setPlaybackParams(new android.media.PlaybackParams().setSpeed(speed));
         } catch (Exception error) {

@@ -127,3 +127,61 @@
 - 正式 APK 2763507字节，SHA256 c17ad404c0a968dbd5f9588cd29f6452b92639f3bde789f27c3ac65120e94f0a。原证书7009c6ca8eedca64e259e16964e4112f6b181aaf7e47d9680a8d05b33af364e8保持一致。
 
 发布使用独立 TV 仓库、v1.3.1、hongguo-tv-1.3.1.APK 和 platforms.android-tv；清单标明 supportedAbis=arm64-v8a。没有实体电视测试，也未验证 ARM32，不把模拟器通过扩展为所有电视厂商通过。详细证据见 [播放修复报告](2026-11-12-TV手机播放修复.md)。
+
+# TV 1.3.16 Android 5.1 盒子验收
+
+2026-12-10。用户电视盒子为荣耀 HiTV-M1（HUAWEI/HONOR，`ro.board.platform=bigfish`），
+Android 5.1.1、API 22、`armeabi-v7a`（32 位固件）、1920×1080 / 320dpi，`adb connect`
+可直连。此前版本 `minSdk 24`，安装直接被系统拒绝（实测 `INSTALL_FAILED_OLDER_SDK`）。
+
+## 改了什么
+
+`minSdk` 24 → 21，并把 lint `NewApi` 在 API 21 下报出的全部调用换成低版本可用实现：
+
+- `Api`：`Map.getOrDefault`、`keySet().stream()/Collectors.joining`、`String.join` → 手写 StringBuilder 拼接。
+- `LibraryRepository`：`registerDefaultNetworkCallback`（24）→ API 21 的 `registerNetworkCallback` + `NetworkRequest`；
+  `Map.getOrDefault` → 显式判空；`java.util.function.Consumer` 回调 → 自定义 `FavoriteCallback`。
+- `ApkInstaller`：`java.util.function.Predicate` → 自定义 `Permission` 接口。
+- 新增 `cn.hongguo.tv.util.Abi`（`Process.is64Bit` 是 23，API 21/22 用 `os.arch` 判断进程位宽）、
+  `cn.hongguo.tv.util.Io`（`Files.readAllBytes` 是 26）。
+- `DeviceRegistration`：`java.util.Base64`（26）→ `android.util.Base64` + `NO_WRAP`。
+- `CatalogRepository`：`Comparator.comparingLong`（24）→ 匿名 `Comparator`。
+- 电视播放页 / 手机版：`PlaybackParams` 仅在 API 23+ 使用；Android 5 不显示倍速键、播放设置不列「倍速」。
+- 手机版顺带修掉 `View.setOnScrollChangeListener`（23）、`ConcurrentHashMap.newKeySet`（24）。
+
+`gradle :app:lintTvRelease :app:lintPhoneRelease` 在两个 flavour 上以 minSdk 21 通过，0 个 `NewApi` 错误。
+`gradle :app:assembleTvRelease` 通过，`aapt2 dump badging` 显示 `sdkVersion:'21'`。
+
+安装包 `hongguo-tv-1.3.16.apk`，3220311 字节，SHA-256
+`bc45bf8806e60c69b2c8e76b53d0dc9e55adf7810adc26997305770697a0b13a`，包名 `cn.hongguo.tv`、
+versionCode 34、沿用正式签名。
+
+## 实机结果
+
+`adb -s 192.168.3.54:5555 install -r` 结果为 `Success`；`dumpsys package cn.hongguo.tv` 记录
+`versionName=1.3.16 / versionCode=34 / primaryCpuAbi=armeabi-v7a`，首次安装 2026-12-10 11:20:55。
+
+- 首页：精选片单、热播海报、剧集元数据全部加载，无崩溃（进程持续存活，未出现 FATAL/ANR）。
+- 详情弹窗：封面、剧名、79 集、题材标签、简介、继续/第一集/追剧按钮渲染正常。
+- 播放：`I/HgPlayer: 第 1 集 选中 1080p/bytevc1 1080x1920 19983KB` → `已缓存` → 盒子
+  `HiPlayer` 以 `HEVC 1080x1920 / 25fps` 打开 ES 流并进入 PLAY，进度正常推进；第 1 集播放结束后
+  自动进入第 2 集（`第 2 集 下载中 … 解密中 90% → 就绪 → 播放中`），返回首页后「继续」记录为第 2 集。
+- 扫码登录页：账号组件初始化成功，官方二维码正常生成并倒计时（32 位组件路径未被 Android 5 影响）。
+- 排行榜页（误触进入）也能正常拉取 `bookmall/cell/change/v` 并渲染。
+
+## 需要说明的边界
+
+- 画面本身**没有**用截图证明：这台盒子的解码输出直接进硬件视频层（`HiPlayer` 日志
+  `do not use graphic output for hiplayer`），`adb screencap` 只能抓到全黑帧（10 KB、纯黑），
+  截图黑不代表黑屏。视频窗口确实按 1080×1920 竖屏比例设置（`updateVideoPosition(656,0,607,1080)`），
+  但没有目视确认，所以验收结论只覆盖到「播放链路打通、进度推进、自动下一集」。
+- `HiPlayer` 在起播瞬间有一条 `HI_MPI_VDEC_SetResolution … the channel did not create` 错误，
+  随后没有再报错，进度与自动连播都正常；是否为该固件的固有噪声尚未定论。
+- 每次 Activity 创建时 `HgV5Register` 都打一条 `NetworkOnMainThreadException`（SDK 在主线程同步注册）。
+  这条与 minSdk 无关，Android 5 上后续仍成功拿到设备身份并生成二维码。
+- 详情弹窗的「全部季」这次一直显示「季信息暂时未能加载」，当前剧集播放不受影响；没有验证是否与
+  Android 5 相关，也没有拿其它机型做对照。
+- 与本轮无关的既有问题：`app/src/tvDebug` 的 `PrefetchPlayerFixtureActivity` 覆盖的
+  `PlayerActivity.episodeTrack(...)` 在 HEAD 上已不存在（合并时丢了），`:app:assembleTvDebug` 编不过；
+  `SeasonSearchTest.searchStopsAtFourPagesAndFortyUniqueCandidates` 在 HEAD 上也失败（今天的季列表分页
+  改动没同步更新测试）。两项都用 `git stash` 在干净 HEAD 上复现过。

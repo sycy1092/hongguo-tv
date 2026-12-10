@@ -24,7 +24,7 @@ android {
 
     defaultConfig {
         applicationId "cn.hongguo.tv"
-        minSdk 24
+        minSdk 21
         targetSdk 33
         testInstrumentationRunner "android.test.InstrumentationTestRunner"
         // TV 与新版桌面端分别维护版本线，两边功能集不同，

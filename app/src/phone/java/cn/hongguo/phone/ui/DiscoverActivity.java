@@ -111,9 +111,11 @@ public class DiscoverActivity extends Activity {
         content.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 4),
                 PhoneUi.dp(this, 16), PhoneUi.dp(this, 24));
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
-        scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
+        // 不用 View.setOnScrollChangeListener（API 23）：Android 5 的盒子上没有这个方法。
+        scroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
             View child = scroll.getChildAt(0);
             if (child == null || loading || !hasMore) return;
+            int y = scroll.getScrollY();
             if (y + scroll.getHeight() >= child.getHeight() - PhoneUi.dp(this, 400)) load(false);
         });
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -217,7 +219,7 @@ public class DiscoverActivity extends Activity {
                 cn.hongguo.tv.v5.V5Codec.Materials materials =
                         cn.hongguo.tv.v5.V5Codec.decodeAppConfig(config.toByteArray(), "8662");
                 java.io.File lib = new java.io.File(getApplicationInfo().nativeLibraryDir, "libhongguo_signer.so");
-                byte[] imageBytes = java.nio.file.Files.readAllBytes(lib.toPath());
+                byte[] imageBytes = cn.hongguo.tv.util.Io.readFile(lib);
                 cn.hongguo.tv.v5.V5Codec.ImageParts image = cn.hongguo.tv.v5.V5Codec.readSdkImage(imageBytes);
                 boolean digestReady = cn.hongguo.tv.v5.V5Digest.initialize(self);
                 byte[] probe = new byte[52];

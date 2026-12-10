@@ -1,5 +1,12 @@
 # 更新日志
 
+## 1.3.16 · 2026-12-10
+
+- 支持 Android 5.1（API 22）的老电视盒子：`minSdk` 24 → 21，32 位 ARM 固件（实测荣耀 HiTV-M1 / Android 5.1.1）可直接覆盖安装。
+- 把只在 Android 7 以上才有的调用换成 API 21 可用的实现：`Map.getOrDefault`、`Collection.stream`、`String.join`、`java.util.Base64`、`Process.is64Bit`、`Files.readAllBytes`、`registerDefaultNetworkCallback`、`View.setOnScrollChangeListener`、`PlaybackParams`、`getSystemService(Class)`、`ConcurrentHashMap.newKeySet`、`Comparator.comparingLong`、`java.util.function` 回调。
+- Android 5 没有倍速能力：播放页不显示倍速键，播放设置里也不再列「倍速」；清晰度、选集、自动连播、追剧不受影响。
+- 实机验收（荣耀 HiTV-M1，Android 5.1.1，1920×1080，armeabi-v7a）：安装、首页片单与海报、详情弹窗、播放链路（取流 / 缓存 / 解密 / 起播 / 自动下一集）、扫码登录页二维码均正常。画面由盒子硬件视频层直接输出，`adb screencap` 只能抓到黑帧，所以画面本身靠目视确认。证据见 [验收记录](docs/verification.md)。
+
 ## 0.1.25 · 2026-12-03（手机版）
 
 - 修扫码登录「扫了提示成功、这边没反应」：原来切到红果 App 扫码时，页面一进后台就把二维码轮询停掉了，回来还重新生成一张（等于刚扫的那张作废）。现在轮询在后台继续跑，回前台也沿用同一张码；如果回来时已经登录成功就直接收尾同步。

@@ -69,6 +69,10 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     /** 可用倍速。 */
     private static final float[] SPEEDS = {0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f};
 
+    /** 倍速依赖 MediaPlayer.setPlaybackParams，那是 Android 6（API 23）才有的。
+     *  Android 5.1 的盒子（如荣耀 HiTV-M1）没有这个能力，界面上就不该摆一个点了没反应的键。 */
+    private static final boolean SPEED_SUPPORTED = android.os.Build.VERSION.SDK_INT >= 23;
+
     private SurfaceView surface;
     private TextView status;
     private TextView titleView;
@@ -335,23 +339,26 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         infoRow.addView(qualityView, qlp);
 
         // 倍速按钮：和清晰度一样只响应触摸，点一下切下一档，不弹页面。
-        speedView = new TextView(this);
-        speedView.setTextColor(Color.WHITE);
-        speedView.setTextSize(13);
-        speedView.setPadding(dp(10), dp(4), dp(10), dp(4));
-        speedView.setFocusable(false);
-        speedView.setFocusableInTouchMode(false);
-        GradientDrawable sbg = new GradientDrawable();
-        sbg.setCornerRadius(dp(10));
-        sbg.setColor(0xDD263750);
-        speedView.setBackground(sbg);
-        speedView.setOnClickListener(v -> cycleSpeed());
-        LinearLayout.LayoutParams slp2 = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp2.setMargins(dp(10), 0, 0, 0);
-        infoRow.addView(speedView, slp2);
-        updateSpeedLabel();
+        // Android 5 的盒子没有 setPlaybackParams，这个键就不放上去。
+        if (SPEED_SUPPORTED) {
+            speedView = new TextView(this);
+            speedView.setTextColor(Color.WHITE);
+            speedView.setTextSize(13);
+            speedView.setPadding(dp(10), dp(4), dp(10), dp(4));
+            speedView.setFocusable(false);
+            speedView.setFocusableInTouchMode(false);
+            GradientDrawable sbg = new GradientDrawable();
+            sbg.setCornerRadius(dp(10));
+            sbg.setColor(0xDD263750);
+            speedView.setBackground(sbg);
+            speedView.setOnClickListener(v -> cycleSpeed());
+            LinearLayout.LayoutParams slp2 = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp2.setMargins(dp(10), 0, 0, 0);
+            infoRow.addView(speedView, slp2);
+            updateSpeedLabel();
+        }
 
         TextView episodeView = overlayAction("选集", this::showEpisodePicker);
         LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
@@ -766,8 +773,11 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                 : String.valueOf(f).replaceAll("0+$", "").replaceAll("\\.$", "");
     }
 
-    /** 应用当前倍速。低于 Android 6 的 setPlaybackParams 不可用，忽略即可。 */
+    /** 应用当前倍速。低于 Android 6 没有 setPlaybackParams，直接跳过。 */
     private void applySpeed() {
+        if (!SPEED_SUPPORTED) {
+            return;
+        }
         if (player == null || !prepared) {
             return;
         }
@@ -1298,8 +1308,18 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     private void showPlaybackMenu(){
         if (!playbackUiActive()) return;
         if(playbackMenu!=null&&playbackMenu.isShowing())return;
-        String[] items={"选集 · 当前第 "+episodes.get(index).num+" 集","全部季","清晰度 · "+(actualDefinition.isEmpty()?CAP_NAMES[capIndex]:actualDefinition),"倍速 · "+trimSpeed()+"×","画面 · "+MODE_NAMES[aspectMode],autoplay?"关闭自动连播":"开启自动连播",favorited?"取消追剧":"加入追剧"};
-        playbackMenu=new android.app.AlertDialog.Builder(this).setTitle("播放设置").setItems(items,(d,which)->{switch(which){case 0:showEpisodePicker();break;case 1:showSeasonPicker();break;case 2:showQualityPicker();break;case 3:cycleSpeed();break;case 4:cycleAspect();break;case 5:toggleAutoplay();break;case 6:toggleFavorite();break;}}).setNegativeButton("返回播放",null).show();
+        // 用「标签 + 动作编号」两张平行表，Android 5 上就没有倍速这一项，
+        // 下标不会错位。
+        java.util.List<String> labels=new java.util.ArrayList<>();
+        java.util.List<Integer> actions=new java.util.ArrayList<>();
+        labels.add("选集 · 当前第 "+episodes.get(index).num+" 集");actions.add(0);
+        labels.add("全部季");actions.add(1);
+        labels.add("清晰度 · "+(actualDefinition.isEmpty()?CAP_NAMES[capIndex]:actualDefinition));actions.add(2);
+        if(SPEED_SUPPORTED){labels.add("倍速 · "+trimSpeed()+"×");actions.add(3);}
+        labels.add("画面 · "+MODE_NAMES[aspectMode]);actions.add(4);
+        labels.add(autoplay?"关闭自动连播":"开启自动连播");actions.add(5);
+        labels.add(favorited?"取消追剧":"加入追剧");actions.add(6);
+        playbackMenu=new android.app.AlertDialog.Builder(this).setTitle("播放设置").setItems(labels.toArray(new String[0]),(d,which)->{switch(actions.get(which)){case 0:showEpisodePicker();break;case 1:showSeasonPicker();break;case 2:showQualityPicker();break;case 3:cycleSpeed();break;case 4:cycleAspect();break;case 5:toggleAutoplay();break;case 6:toggleFavorite();break;}}).setNegativeButton("返回播放",null).show();
     }
 
     /** 清晰度选择：直接列出可用档位，不用循环猜。 */

@@ -205,8 +205,14 @@ public final class ApkInstaller {
         interface Installer {
             InstallResult open(Context context, File apk, String version);
         }
+
+        /** 是否已有「安装未知应用」权限。用自定义接口而不是 java.util.function.Predicate：
+         *  后者是 API 24 才有的类型，Android 5 的盒子上会 NoClassDefFoundError。 */
+        interface Permission {
+            boolean canInstall(Context context);
+        }
         private final Installer installer;
-        private final java.util.function.Predicate<Context> hasPermission;
+        private final Permission hasPermission;
         private File awaitingPermission;
         private String version;
 
@@ -214,7 +220,7 @@ public final class ApkInstaller {
             this(ApkInstaller::install, ApkInstaller::canInstall);
         }
 
-        Handoff(Installer installer, java.util.function.Predicate<Context> hasPermission) {
+        Handoff(Installer installer, Permission hasPermission) {
             this.installer = installer;
             this.hasPermission = hasPermission;
         }
@@ -229,7 +235,7 @@ public final class ApkInstaller {
         public InstallResult resume(Context context) {
             File apk = awaitingPermission;
             awaitingPermission = null;
-            if (apk == null || !hasPermission.test(context)) return null;
+            if (apk == null || !hasPermission.canInstall(context)) return null;
             return installer.open(context, apk, version);
         }
     }

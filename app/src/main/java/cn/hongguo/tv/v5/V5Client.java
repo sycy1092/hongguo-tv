@@ -28,7 +28,7 @@ public final class V5Client {
             byte[] config = readAsset(context, "sdk-app-config.encoded");
             materials = V5Codec.decodeAppConfig(config, "8662");
             File library = new File(context.getApplicationInfo().nativeLibraryDir, "libhongguo_signer.so");
-            image = V5Codec.readSdkImage(java.nio.file.Files.readAllBytes(library.toPath()));
+            image = V5Codec.readSdkImage(cn.hongguo.tv.util.Io.readFile(library));
             return V5Digest.initialize(context);
         } catch (Throwable error) {
             return false;

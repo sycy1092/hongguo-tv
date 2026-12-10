@@ -805,6 +805,6 @@ public final class AccountApi {
 
     /** Report the real install ABI; a 32-bit app must not claim arm64 to upstream. */
     static String hostAbi(){
-        return Process.is64Bit() ? "arm64-v8a" : "armeabi-v7a";
+        return cn.hongguo.tv.util.Abi.process64Bit() ? "arm64-v8a" : "armeabi-v7a";
     }
 }

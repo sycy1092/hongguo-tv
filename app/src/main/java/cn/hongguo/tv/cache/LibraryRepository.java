@@ -41,13 +41,29 @@ public final class LibraryRepository {
     private boolean uploadScheduled;
     private final Runnable delayedUpload=()->{uploadScheduled=false;uploadPending();};
 
+    /** 追剧状态回调。用自定义接口而不是 java.util.function.Consumer：后者是 API 24+。 */
+    public interface FavoriteCallback {
+        void accept(cn.hongguo.tv.account.FavoriteSync.Result result);
+    }
+
     private LibraryRepository(Context ctx) {
         context=ctx;store=HistoryStore.get(ctx);account=new AccountApi(ctx);api=new Api(ctx);
         try {
             ConnectivityManager cm=(ConnectivityManager)ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
-            if(cm!=null)cm.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback(){
+            ConnectivityManager.NetworkCallback onNetwork=new ConnectivityManager.NetworkCallback(){
                 @Override public void onAvailable(Network network){ui.post(retry);}
-            });
+            };
+            if(cm!=null){
+                // registerDefaultNetworkCallback 是 API 24；Android 5 的盒子用 API 21 的
+                // registerNetworkCallback + 显式 NetworkRequest 达到同样效果。
+                if(android.os.Build.VERSION.SDK_INT>=24){
+                    cm.registerDefaultNetworkCallback(onNetwork);
+                }else{
+                    cm.registerNetworkCallback(new android.net.NetworkRequest.Builder()
+                            .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                            .build(),onNetwork);
+                }
+            }
         }catch(RuntimeException ignored){ }
     }
     public String owner(){return Account.load(context).libraryKey();}
@@ -73,7 +89,7 @@ public final class LibraryRepository {
         Account snapshot=Account.load(context);
         if(!snapshot.loggedIn()){error="";changed();return;}
         if(pulling.get()){if(force)again.set(true);return;}
-        synchronized(lastPull){if(!force&&System.currentTimeMillis()-lastPull.getOrDefault(snapshot.libraryKey(),0L)<60000)return;}
+        synchronized(lastPull){Long pulled=lastPull.get(snapshot.libraryKey());if(!force&&pulled!=null&&System.currentTimeMillis()-pulled<60000)return;}
         if(!pulling.compareAndSet(false,true))return;
         error="";changed();
         worker.execute(()->{
@@ -134,7 +150,7 @@ public final class LibraryRepository {
 
     public void refreshFavorites(){sync(true);}
 
-    public void loadFavorite(Api.Series series,java.util.function.Consumer<cn.hongguo.tv.account.FavoriteSync.Result> done){
+    public void loadFavorite(Api.Series series,FavoriteCallback done){
         Account snapshot=Account.load(context);
         if(!snapshot.loggedIn()){ui.post(()->done.accept(new cn.hongguo.tv.account.FavoriteSync.Result(true,false,"")));return;}
         worker.execute(()->{
@@ -145,7 +161,7 @@ public final class LibraryRepository {
         });
     }
 
-    public void favorite(Api.Series series,boolean enabled,java.util.function.Consumer<cn.hongguo.tv.account.FavoriteSync.Result> done){
+    public void favorite(Api.Series series,boolean enabled,FavoriteCallback done){
         Account snapshot=Account.load(context);
         worker.execute(()->{
             cn.hongguo.tv.account.FavoriteSync sync=new cn.hongguo.tv.account.FavoriteSync(new cn.hongguo.tv.account.FavoriteSync.Transport(){

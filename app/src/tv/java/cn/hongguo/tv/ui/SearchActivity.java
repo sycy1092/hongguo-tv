@@ -183,7 +183,7 @@ public class SearchActivity extends TvActivity {
             results.addView(TvUi.button(this, "修改关键词", true, () -> {
                 input.requestFocus();
                 input.selectAll();
-                android.view.inputmethod.InputMethodManager keyboard = getSystemService(android.view.inputmethod.InputMethodManager.class);
+                android.view.inputmethod.InputMethodManager keyboard = (android.view.inputmethod.InputMethodManager) getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
                 if (keyboard != null) keyboard.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
             }));
         } else {

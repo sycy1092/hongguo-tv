@@ -130,7 +130,7 @@ public final class RequestSigner {
             File library=new File(ctx.getApplicationInfo().nativeLibraryDir,"libhongguo_signer.so");
             // Device capabilities can list both ARM ABIs. Only the current process
             // determines which extracted library and integrity hash Android selected.
-            boolean process64Bit=Process.is64Bit();
+            boolean process64Bit=cn.hongguo.tv.util.Abi.process64Bit();
             NativeSignerLibrary.verify(library,process64Bit);
             MS.sFilesDir=ctx.getFilesDir().getAbsolutePath();
             MS.sContext=ctx;

@@ -279,6 +279,8 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
 
     private void applySpeed(MediaPlayer media) {
         if (media == null) return;
+        // setPlaybackParams / PlaybackParams 是 Android 6（API 23）才有的。
+        if (android.os.Build.VERSION.SDK_INT < 23) return;
         try {
             media.setPlaybackParams(new android.media.PlaybackParams().setSpeed(speed));
         } catch (Exception ignored) {
