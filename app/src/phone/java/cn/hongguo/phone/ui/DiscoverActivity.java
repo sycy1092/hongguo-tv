@@ -72,6 +72,11 @@ public class DiscoverActivity extends Activity {
             new Thread(() -> cn.hongguo.tv.v5.DeviceRegistration.ensure(this), "v5-register").start();
         }
 
+        // 季接口诊断：正式包也能跑，方便真机确认 plan/v 是否给全季。
+        if (getIntent() != null && getIntent().getStringExtra("seasonCell") != null) {
+            runSeasonCellProbe(getIntent().getStringExtra("seasonCell"));
+        }
+
         // 调试/验收用：adb 拉起时可以把登录码直接带进来（只在 debug 构建生效）。
         if (cn.hongguo.tv.BuildConfig.DEBUG) {
             String code = getIntent() == null ? null : getIntent().getStringExtra("importCode");
@@ -239,6 +244,40 @@ public class DiscoverActivity extends Activity {
     }
 
     /** 临时：查某部剧的季信息，结果写外部 files/seasons.txt。 */
+    /** DEBUG：直接读官方「系列剧」单元并写盘，用来确认 plan/v 是否给全季。 */
+    private void runSeasonCellProbe(final String sid) {
+        java.io.File dir = getExternalFilesDir(null);
+        if (dir == null) dir = getFilesDir();
+        final java.io.File out = new java.io.File(dir, "season-cell.txt");
+        try { new java.io.FileWriter(out, false).close(); } catch (Exception ignored) {
+        }
+        new Thread(() -> {
+            try {
+                long started = System.currentTimeMillis();
+                java.util.List<cn.hongguo.tv.cache.SeasonRepository.Season> list =
+                        cn.hongguo.tv.cache.SeasonCell.read(api, sid);
+                long cost = System.currentTimeMillis() - started;
+                StringBuilder text = new StringBuilder();
+                text.append("sid=").append(sid).append(" cost=").append(cost).append("ms count=")
+                        .append(list.size()).append("\\n");
+                for (cn.hongguo.tv.cache.SeasonRepository.Season season : list) {
+                    text.append("  第").append(season.number).append("季 episode_cnt=")
+                            .append(season.series.episodeCount).append(" title=")
+                            .append(season.series.title).append(" hot=")
+                            .append(season.series.hot).append("\\n");
+                }
+                try (java.io.FileWriter writer = new java.io.FileWriter(out, true)) {
+                    writer.write(text.toString());
+                }
+            } catch (Exception error) {
+                try (java.io.FileWriter writer = new java.io.FileWriter(out, true)) {
+                    writer.write("failed: " + error + "\\n");
+                } catch (Exception ignored) {
+                }
+            }
+        }, "season-cell-probe").start();
+    }
+
     private void runSeasonProbe(final String query) {
         java.io.File dir = getExternalFilesDir(null);
         if (dir == null) dir = getFilesDir();
