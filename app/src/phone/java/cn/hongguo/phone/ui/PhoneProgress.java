@@ -4,6 +4,7 @@ import android.content.Context;
 
 import cn.hongguo.tv.account.Account;
 import cn.hongguo.tv.cache.HistoryStore;
+import cn.hongguo.tv.cache.LibraryRepository;
 import cn.hongguo.tv.cache.WatchRecord;
 
 /**
@@ -17,19 +18,22 @@ final class PhoneProgress {
 
     private PhoneProgress() {}
 
-    static void save(Context context, String seriesId, String title, String cover,
+    static void save(Context context, String seriesId, String title, String cover, String vid,
                      int episode, long position, long duration) {
         if (seriesId == null || seriesId.isEmpty() || episode <= 0) return;
         WatchRecord record = new WatchRecord();
         record.seriesId = seriesId;
         record.title = title == null ? "" : title;
         record.cover = cover == null ? "" : cover;
+        record.vid = vid == null ? "" : vid;
         record.episode = episode;
         record.position = Math.max(0, position);
         record.duration = Math.max(0, duration);
         record.watchedAt = System.currentTimeMillis();
-        String owner = Account.load(context).libraryKey();
-        HistoryStore.get(context).merge(owner, record, false);
+        // 走 LibraryRepository.save：会把记录标成待同步并触发上传。
+        // 之前直接 merge(..., false) 只写本机、pending=0，云端永远收不到，
+        // 桌面端/其他设备也就看不到手机端看过的剧。
+        LibraryRepository.get(context).save(record, true);
     }
 
     static int lastEpisode(Context context, String seriesId) {

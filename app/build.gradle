@@ -115,8 +115,8 @@ android {
             dimension "form"
             applicationId "cn.hongguo.phone"
             // 手机版独立版本线，避免和 TV 的更新检测互相干扰。
-            versionCode 33
-            versionName "0.1.32"
+            versionCode 34
+            versionName "0.1.33"
         }
     }
 

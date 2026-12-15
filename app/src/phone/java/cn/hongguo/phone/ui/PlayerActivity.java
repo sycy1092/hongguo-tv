@@ -1707,10 +1707,17 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         }, 500);
     }
 
+    private String currentVid() {
+        if (episodes.isEmpty()) return "";
+        int at = Math.min(Math.max(index, 0), episodes.size() - 1);
+        String vid = episodes.get(at).vid;
+        return vid == null ? "" : vid;
+    }
+
     private void saveProgress() {
         if (player == null || episodes.isEmpty()) return;
         try {
-            PhoneProgress.save(this, seriesId, seriesTitle, seriesCover, currentNum(), player.getCurrentPosition(), player.getDuration());
+            PhoneProgress.save(this, seriesId, seriesTitle, seriesCover, currentVid(), currentNum(), player.getCurrentPosition(), player.getDuration());
         } catch (IllegalStateException ignored) {
             // 已释放。
         }
@@ -1722,7 +1729,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         if (player != null) {
             try { duration = player.getDuration(); } catch (IllegalStateException ignored) { }
         }
-        PhoneProgress.save(this, seriesId, seriesTitle, seriesCover, currentNum(), Math.max(0, duration - 1000), duration);
+        PhoneProgress.save(this, seriesId, seriesTitle, seriesCover, currentVid(), currentNum(), Math.max(0, duration - 1000), duration);
     }
 
     private void releasePlayer() {
