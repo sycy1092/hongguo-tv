@@ -88,8 +88,11 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     private volatile boolean favoriteKnown;
     /** 系列封面（进度上报用，让手机端历史里也有图）。 */
     private String seriesCover = "";
-    private ProgressBar bar;
+    private android.widget.SeekBar bar;
+    private TextView pauseView, prevView, nextView;
     private LinearLayout overlay;
+    /** 工具栏上的可聚焦控件：控制栏隐藏时禁用焦点，展开时恢复。 */
+    private final java.util.List<View> toolbarButtons = new java.util.ArrayList<>();
 
     private MediaPlayer player;
     private boolean prepared;
@@ -328,94 +331,64 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         timeView.setPadding(dp(16), 0, 0, 0);
         infoRow.addView(timeView);
 
-        // 清晰度标签：当前档位 + 点击切换入口。
-        // 之前只能用遥控器按菜单键切，屏幕上没提示，用户不知道有这功能。
-        //
-        // 注意：这个 View 不能抢焦点。播放页的所有按键都由 Activity
-        // 的 onKeyDown 统一处理，如果它变成 focusable，按确定会先落到
-        // 它身上触发切换清晰度（实测踩过：按确定想暂停，结果换了档）。
-        qualityView = new TextView(this);
-        qualityView.setTextColor(Color.WHITE);
-        qualityView.setTextSize(13);
-        qualityView.setPadding(dp(10), dp(4), dp(10), dp(4));
-        qualityView.setFocusable(false);
-        qualityView.setFocusableInTouchMode(false);
-        GradientDrawable qbg = new GradientDrawable();
-        qbg.setCornerRadius(dp(10));
-        qbg.setColor(0xDD263750);
-        qualityView.setBackground(qbg);
-        // 只响应触摸（手机/盒子用鼠标），遥控器走菜单键
-        qualityView.setOnClickListener(v -> showPlaybackMenu());
-        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        qlp.setMargins(dp(16), 0, 0, 0);
-        infoRow.addView(qualityView, qlp);
-
-        // 倍速按钮：和清晰度一样只响应触摸，点一下切下一档，不弹页面。
-        // Android 5 的盒子没有 setPlaybackParams，这个键就不放上去。
-        if (SPEED_SUPPORTED) {
-            speedView = new TextView(this);
-            speedView.setTextColor(Color.WHITE);
-            speedView.setTextSize(13);
-            speedView.setPadding(dp(10), dp(4), dp(10), dp(4));
-            speedView.setFocusable(false);
-            speedView.setFocusableInTouchMode(false);
-            GradientDrawable sbg = new GradientDrawable();
-            sbg.setCornerRadius(dp(10));
-            sbg.setColor(0xDD263750);
-            speedView.setBackground(sbg);
-            speedView.setOnClickListener(v -> cycleSpeed());
-            LinearLayout.LayoutParams slp2 = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-            slp2.setMargins(dp(10), 0, 0, 0);
-            infoRow.addView(speedView, slp2);
-            updateSpeedLabel();
-        }
-
-        TextView episodeView = overlayAction("选集", this::showEpisodePicker);
-        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        elp.setMargins(dp(10), 0, 0, 0);
-        infoRow.addView(episodeView, elp);
-        seasonsView = overlayAction("全部季", this::showSeasonPicker);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.setMargins(dp(10), 0, 0, 0);
-        infoRow.addView(seasonsView, slp);
-
-        // 收藏按钮：遥控器按 F（菜单键已被清晰度占用），或鼠标点击。
-        // 和 qualityView 一样不能 focusable —— 播放页所有按键由 onKeyDown
-        // 统一处理，可聚焦的子 View 会先吃掉确定键。
-        favView = new TextView(this);
-        favView.setTextColor(Color.WHITE);
-        favView.setTextSize(13);
-        favView.setPadding(dp(10), dp(4), dp(10), dp(4));
-        favView.setFocusable(false);
-        favView.setFocusableInTouchMode(false);
-        GradientDrawable fbg = new GradientDrawable();
-        fbg.setCornerRadius(dp(10));
-        fbg.setColor(0xDD263750);
-        favView.setBackground(fbg);
-        favView.setOnClickListener(v -> toggleFavorite());
-        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        flp.setMargins(dp(10), 0, 0, 0);
-        infoRow.addView(favView, flp);
-        updateFavoriteLabel();
-
+        // 遥控器操作栏：所有按钮都能获得焦点（焦点框在哪，确定就执行哪个），
+        // 包括上一集 / 播放暂停 / 下一集 / 清晰度 / 倍速 / 选集 / 全部季 / 追剧。
         overlay.addView(infoRow);
 
-        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.setPadding(0, dp(6), 0, dp(6));
+        prevView = TvUi.button(this, "上一集", false, this::playPrevious);
+        addToolbarButton(actions, prevView);
+        pauseView = TvUi.button(this, "暂停", false, this::togglePause);
+        addToolbarButton(actions, pauseView);
+        nextView = TvUi.button(this, "下一集", false, this::playNext);
+        addToolbarButton(actions, nextView);
+        qualityView = TvUi.button(this, "清晰度", false, this::showQualityPicker);
+        addToolbarButton(actions, qualityView);
+        speedView = TvUi.button(this, "倍速", false, () -> {
+            if (SPEED_SUPPORTED) {
+                showSpeedPicker();
+            } else {
+                setStatus("当前盒子（Android 5）不支持倍速，Android 6 及以上可用");
+                showOverlay();
+            }
+        });
+        addToolbarButton(actions, speedView);
+        TextView episodeView = TvUi.button(this, "选集", false, this::showEpisodePicker);
+        addToolbarButton(actions, episodeView);
+        seasonsView = TvUi.button(this, "全部季", false, this::showSeasonPicker);
+        addToolbarButton(actions, seasonsView);
+        favView = TvUi.button(this, "追剧", false, this::toggleFavorite);
+        addToolbarButton(actions, favView);
+        updateQualityLabel();
+        updateSpeedLabel();
+        updateFavoriteLabel();
+        overlay.addView(actions);
+
+        // 进度条：焦点落在上面时，左右键快进/快退；平时只显示进度。
+        bar = new android.widget.SeekBar(this);
         bar.setMax(1000);
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(TvUi.ACCENT));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 4);
-        overlay.addView(bar, blp);
-        TextView hint=TvUi.text(this,"确定  暂停/继续    左右  快进退    上  播放设置    下  选集",13,TvUi.DIM);
-        hint.setPadding(0,dp(12),0,0);overlay.addView(hint);
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF304159));
+        bar.setThumbTintList(android.content.res.ColorStateList.valueOf(TvUi.ACCENT));
+        bar.setBackground(TvFocus.stateBg(this, 8, 0x00000000, 0x33FBE5BE, 0x00000000, TvUi.ACCENT));
+        bar.setPadding(dp(12), dp(12), dp(12), dp(12));
+        bar.setOnKeyListener((v, keyCode, event) -> {
+            if (keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                seekBy(keyCode == KeyEvent.KEYCODE_DPAD_LEFT ? -SEEK_MS : SEEK_MS);
+            }
+            return true;
+        });
+        overlay.addView(bar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        toolbarButtons.add(bar);
+
+        TextView hint=TvUi.text(this,"确定  打开控制栏    返回  收起    进度条上 左右  快进退",13,TvUi.DIM);
+        hint.setPadding(0,dp(4),0,0);overlay.addView(hint);
+        setToolbarFocusable(false);
 
         // bottomBar 自己必须贴底。
         //
@@ -430,21 +403,6 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         root.addView(bottomBar, barLp);
 
         setContentView(root);
-    }
-
-    private TextView overlayAction(String label, Runnable action) {
-        TextView view = new TextView(this);
-        view.setText(label);
-        view.setTextColor(Color.WHITE);
-        view.setTextSize(13);
-        view.setPadding(dp(10), dp(4), dp(10), dp(4));
-        view.setFocusable(false);
-        GradientDrawable background = new GradientDrawable();
-        background.setCornerRadius(dp(10));
-        background.setColor(0xDD263750);
-        view.setBackground(background);
-        view.setOnClickListener(v -> action.run());
-        return view;
     }
 
     // ------------------------------------------------------------ 播放控制
@@ -801,6 +759,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                                 ? String.format(Locale.US, "%s / %s  %s×", fmt(pos), fmt(dur), trimSpeed())
                                 : String.format(Locale.US, "%s / %s", fmt(pos), fmt(dur)));
                     }
+                    if (pauseView != null) pauseView.setText(player.isPlaying() ? "暂停" : "播放");
                 } catch (Throwable ignored) {
                 }
                 ui.postDelayed(this, 1000);
@@ -1157,8 +1116,13 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
 
     private final Runnable hideOverlay = () -> {
         if (overlay == null || player == null || !prepared || !foreground || userPaused) return;
+        // 工具栏有焦点时不自动收起：用户正在遥控器上选按钮。
+        if (toolbarFocused()) { scheduleHideOverlay(); return; }
         try {
-            if (player.isPlaying()) overlay.animate().alpha(0f).setDuration(250).start();
+            if (player.isPlaying()) {
+                setToolbarFocusable(false);
+                overlay.animate().alpha(0f).setDuration(250).start();
+            }
         } catch (IllegalStateException ignored) { }
     };
 
@@ -1178,9 +1142,78 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         ui.postDelayed(hideOverlay, OVERLAY_HIDE_MS);
     }
 
+    private void setToolbarFocusable(boolean on) {
+        for (View v : toolbarButtons) {
+            if (v != null) v.setFocusable(on);
+        }
+    }
+
+    /** 焦点是否落在底部控制栏的按钮上。 */
+    private boolean toolbarFocused() {
+        View f = getCurrentFocus();
+        while (f != null) {
+            if (f == overlay) return true;
+            android.view.ViewParent p = f.getParent();
+            f = p instanceof View ? (View) p : null;
+        }
+        return false;
+    }
+
+    private void addToolbarButton(LinearLayout row, TextView button) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, 0, dp(10), 0);
+        row.addView(button, lp);
+        toolbarButtons.add(button);
+    }
+
+    /** 确定键：展开控制栏并把焦点放到「暂停/继续」上，不直接暂停。 */
+    private void showToolbar() {
+        if (overlay == null) return;
+        setToolbarFocusable(true);
+        overlay.animate().alpha(1f).setDuration(150).start();
+        if (pauseView != null) pauseView.requestFocus();
+        ui.removeCallbacks(hideOverlay);
+        scheduleHideOverlay();
+    }
+
+    private void hideToolbar() {
+        if (overlay == null) return;
+        ui.removeCallbacks(hideOverlay);
+        if (getCurrentFocus() != null) getCurrentFocus().clearFocus();
+        setToolbarFocusable(false);
+        overlay.animate().alpha(0f).setDuration(150).start();
+    }
+
+    private void playPrevious() {
+        showOverlay();
+        if (index > 0) {
+            requestedStartPosition = 0;
+            play(index - 1);
+        } else {
+            setStatus("已是第一集");
+        }
+    }
+
+    private void playNext() {
+        showOverlay();
+        if (index + 1 < episodes.size()) {
+            requestedStartPosition = 0;
+            play(index + 1);
+        } else if (autoplay) {
+            seasonPlayback.armCompletion();
+            seasonPlayback.completed();
+            setStatus("本季播放完毕 · 正在查找下一季…");
+            if (seasonPlayback.ended()) continueAtSeasonEnd();
+        } else {
+            setStatus("已是本季最后一集");
+        }
+    }
+
     /** 显示叠加层并重置隐藏计时。 */
     private void showOverlay() {
         if (overlay != null) {
+            setToolbarFocusable(true);
             overlay.animate().alpha(1f).setDuration(150).start();
         }
         scheduleHideOverlay();
@@ -1253,7 +1286,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     }
 
     private void updateSpeedLabel() {
-        if (speedView != null) speedView.setText("倍速 " + trimSpeed() + "×");
+        if (speedView != null) speedView.setText(SPEED_SUPPORTED ? "倍速 " + trimSpeed() + "×" : "倍速 不支持");
     }
 
     // ------------------------------------------------------------ 收藏
@@ -1324,6 +1357,19 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        // 工具栏展开且焦点在按钮上：方向键/确定交给原生焦点导航和按钮自己处理。
+        if (toolbarFocused()) {
+            if (keyCode == KeyEvent.KEYCODE_BACK) {
+                hideToolbar();
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_M) {
+                if (event.getRepeatCount() != 0) return true;
+                showPlaybackMenu();
+                return true;
+            }
+            return super.onKeyDown(keyCode, event);
+        }
         // 只有播放器处理的操作显示反馈，不因系统或未知按键遮挡画面。
         switch (keyCode) {
             case KeyEvent.KEYCODE_DPAD_CENTER:
@@ -1331,6 +1377,9 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
             case KeyEvent.KEYCODE_BUTTON_A:
             case KeyEvent.KEYCODE_BUTTON_SELECT:
+                // 确定只负责展开控制栏（在 onKeyUp 里处理）；展开后焦点落在
+                // 「暂停/继续」按钮上，再按一次确定才真正暂停。
+                return true;
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
                 if (event.getRepeatCount() == 0) togglePause();
                 return true;
@@ -1373,6 +1422,22 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             default:
                 return super.onKeyDown(keyCode, event);
         }
+    }
+
+    private static boolean isToolbarOpenKey(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
+                || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || keyCode == KeyEvent.KEYCODE_BUTTON_A
+                || keyCode == KeyEvent.KEYCODE_BUTTON_SELECT;
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, KeyEvent event) {
+        // 控制栏收起时按确定：只是展开工具栏，不暂停。
+        if (!toolbarFocused() && isToolbarOpenKey(keyCode)) {
+            showToolbar();
+            return true;
+        }
+        return super.onKeyUp(keyCode, event);
     }
 
     private void showPlaybackMenu(){
