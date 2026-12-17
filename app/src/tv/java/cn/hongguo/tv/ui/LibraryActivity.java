@@ -161,7 +161,9 @@ public class LibraryActivity extends TvActivity {
         card.addView(posterBox,new LinearLayout.LayoutParams(dp(126),dp(134)));
 
         TextView title=TvUi.heading(this,r.title.isEmpty()?"旧版记录":r.title,14);
+        // 统一按 3 行占位：不管标题 1 行还是 3 行，卡片高度都一样，列表齐整。
         title.setMaxLines(3);
+        title.setMinLines(3);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setPadding(dp(2),dp(4),dp(2),0);
         card.addView(title,new LinearLayout.LayoutParams(dp(126),-2));
@@ -169,7 +171,7 @@ public class LibraryActivity extends TvActivity {
         ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
         bar.setProgress(r.duration>0?(int)Math.max(0,Math.min(1000,r.position*1000f/r.duration)):0);
-        bar.setVisibility(r.duration>0?View.VISIBLE:View.GONE);
+        bar.setVisibility(r.duration>0?View.VISIBLE:View.INVISIBLE);
         LinearLayout.LayoutParams barLp=new LinearLayout.LayoutParams(dp(126),dp(3));
         barLp.setMargins(dp(2),dp(4),dp(2),0);
         card.addView(bar,barLp);
@@ -188,7 +190,7 @@ public class LibraryActivity extends TvActivity {
         posterBox.addView(TvUi.poster(this,s.cover,126,134));
         if(deleteMode)posterBox.addView(deleteBadge("remove:"+s.seriesId,s.title),deleteLp());
         card.addView(posterBox,new LinearLayout.LayoutParams(dp(126),dp(134)));
-        TextView title=TvUi.heading(this,s.title.isEmpty()?"已追剧":s.title,14);title.setMaxLines(3);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(4),dp(8),dp(4),0);card.addView(title,new LinearLayout.LayoutParams(dp(126),-2));WatchRecord r=library.store().find(library.owner(),s.seriesId);TextView count=TvUi.text(this,r==null?(s.episodeCount>0?s.episodeCount+" 集":"已追剧"):"看到第 "+r.episode+" 集",11,TvUi.ACCENT);
+        TextView title=TvUi.heading(this,s.title.isEmpty()?"已追剧":s.title,14);title.setMaxLines(3);title.setMinLines(3);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(4),dp(8),dp(4),0);card.addView(title,new LinearLayout.LayoutParams(dp(126),-2));WatchRecord r=library.store().find(library.owner(),s.seriesId);TextView count=TvUi.text(this,r==null?(s.episodeCount>0?s.episodeCount+" 集":"已追剧"):"看到第 "+r.episode+" 集",11,TvUi.ACCENT);
         count.setSingleLine();count.setEllipsize(android.text.TextUtils.TruncateAt.END);count.setPadding(dp(2),dp(4),dp(2),0);card.addView(count,new LinearLayout.LayoutParams(dp(126),-2));
         card.setOnClickListener(v->{
             if(deleteMode){confirmDelete("追剧",s.title.isEmpty()?"已追剧":s.title,()->library.favorite(s,false,result->{if(!result.ok())android.widget.Toast.makeText(this,"取消追剧失败："+result.error,android.widget.Toast.LENGTH_SHORT).show();afterDelete();}));return;}
@@ -339,7 +341,7 @@ public class LibraryActivity extends TvActivity {
         if(deleteMode&&!item.id.isEmpty())posterBox.addView(deleteBadge("remove:"+item.id,item.title),deleteLp());
         card.addView(posterBox,new LinearLayout.LayoutParams(dp(126),dp(134)));
         TextView title=TvUi.heading(this,item.title.isEmpty()?"预约作品":item.title,14);
-        title.setMaxLines(3);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setMaxLines(3);title.setMinLines(3);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setPadding(dp(4),dp(8),dp(4),0);
         card.addView(title,new LinearLayout.LayoutParams(-1,-2));
         TextView meta=TvUi.text(this,reserveMeta(item),11,item.online?TvUi.ACCENT:TvUi.DIM);
