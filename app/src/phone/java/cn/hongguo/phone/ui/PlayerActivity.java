@@ -188,9 +188,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     @Override protected void onPause() {
         super.onPause();
         saveProgress();
-        if (player != null && player.isPlaying()) player.pause();
-        if (prefetcher != null) prefetcher.cancel();
-        setControlsVisible(true);
+        // 切后台/锁屏继续播放：不暂停、不释放，由 PlaybackService 前台服务保活。
     }
 
     @Override protected void onDestroy() {
@@ -199,6 +197,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         loadGeneration++;
         if (prefetcher != null) prefetcher.cancel();
         if (preparation != null) preparation.cancel();
+        if (isFinishing()) cn.hongguo.phone.ui.PlaybackService.stop(this);
         releasePlayer();
         preparer = null;
         ui.removeCallbacksAndMessages(null);
@@ -254,7 +253,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         back.setOnClickListener(v -> finish());
         topBar.addView(back);
         titleView = PhoneUi.title(this, "", 14);
-        titleView.setSingleLine(true);
+        titleView.setSingleLine(false);
+        titleView.setMaxLines(2);
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1);
         titleLp.leftMargin = PhoneUi.dp(this, 10);
@@ -454,6 +454,10 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         titleView.setText(label + " ›   第 " + num + " 集");
         if (badgeView != null) {
             badgeView.setText(label.isEmpty() ? "第 " + num + " 集" : label + " · 第 " + num + " 集");
+        }
+        // 通知栏上的剧名/集数跟着标题一起更新。
+        if (!isFinishing() && titleView != null) {
+            cn.hongguo.phone.ui.PlaybackService.ensure(this, titleView.getText().toString());
         }
     }
 
@@ -1831,6 +1835,12 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     @Override public void surfaceCreated(SurfaceHolder holder) {
         surfaceReady = true;
+        if (player != null) {
+            // 从后台回来：把画面重新挂上（后台时只保留音频）。
+            try { player.setSurface(holder.getSurface()); } catch (Exception ignored) { }
+        } else if (pendingFile != null) {
+            attachPlayer();
+        }
         if (pendingFile != null && player == null) attachPlayer();
     }
 
@@ -1838,6 +1848,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         surfaceReady = false;
-        releasePlayer();
+        // 后台/锁屏也可能销毁 Surface：保留播放器（音频继续），回来再挂画面。
+        if (player != null) { try { player.setSurface(null); } catch (Exception ignored) { } }
     }
 }
