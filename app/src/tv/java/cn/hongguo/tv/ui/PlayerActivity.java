@@ -383,7 +383,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         overlay.addView(bar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView hint=TvUi.text(this,"确定  控制栏    左右  快进退（控制栏内 选按钮）    返回  收起",13,TvUi.DIM);
+        TextView hint=TvUi.text(this,"确定  暂停/播放    左右  快进退    下  控制栏    返回  收起",13,TvUi.DIM);
         hint.setPadding(0,dp(4),0,0);overlay.addView(hint);
         setToolbarFocusable(false);
 
@@ -590,7 +590,11 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                         pb.seekTo((int) at);
                     }
                     applySpeed();
-                    setStatus("播放中" + (at > 0 ? "（续播）" : ""));
+                    // 这一集如果只有别的清晰度，明确说一声；按钮上仍显示用户选的档位。
+                    String qualityNote = actualDefinition != null && !actualDefinition.isEmpty()
+                            && !actualDefinition.equalsIgnoreCase(CAP_NAMES[capIndex])
+                            ? "（本集用 " + actualDefinition + "）" : "";
+                    setStatus("播放中" + (at > 0 ? "（续播）" : "") + qualityNote);
                     userPaused = !playbackWanted;
                     seeking = false;
                     armAfterSeekAdvance = false;
@@ -1184,6 +1188,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     /** 确定键：展开控制栏并把焦点放到「暂停/继续」上，不直接暂停。 */
     private void showToolbar() {
         if (overlay == null) return;
+        updatePlayPauseIcon(!userPaused);
         setToolbarFocusable(true);
         overlay.animate().alpha(1f).setDuration(150).start();
         if (pauseView != null) pauseView.requestFocus();
@@ -1278,14 +1283,12 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         play(index);
     }
 
-    /** 刷新清晰度标签。actualDefinition 是实际选中的档位（可能因设备能力降级）。 */
+    /** 刷新清晰度标签：显示用户选的档位，和清晰度对话框里的「当前」保持一致。 */
     private void updateQualityLabel() {
         if (qualityView == null) {
             return;
         }
-        String text = actualDefinition != null && !actualDefinition.isEmpty()
-                ? actualDefinition : CAP_NAMES[capIndex];
-        qualityView.setText("清晰度 " + text);
+        qualityView.setText("清晰度 " + CAP_NAMES[capIndex]);
     }
 
     /** 切下一档倍速。 */
@@ -1404,8 +1407,8 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
             case KeyEvent.KEYCODE_BUTTON_A:
             case KeyEvent.KEYCODE_BUTTON_SELECT:
-                // 确定只负责展开控制栏（在 onKeyUp 里处理）；展开后焦点落在
-                // 「暂停/继续」按钮上，再按一次确定才真正暂停。
+                // 确定：控制播放/暂停（控制栏没有聚焦时）。
+                if (event.getRepeatCount() == 0) togglePause();
                 return true;
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
                 if (event.getRepeatCount() == 0) togglePause();
@@ -1424,9 +1427,9 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                 showPlaybackMenu();
                 return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
+                // 下键打开控制栏并聚焦到按钮上，之后用方向键选各功能按钮、确定执行。
                 if (event.getRepeatCount() != 0) return true;
-                showOverlay();
-                showEpisodePicker();
+                showToolbar();
                 return true;
             case KeyEvent.KEYCODE_MENU:
             case KeyEvent.KEYCODE_M:
@@ -1449,22 +1452,6 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             default:
                 return super.onKeyDown(keyCode, event);
         }
-    }
-
-    private static boolean isToolbarOpenKey(int keyCode) {
-        return keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
-                || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || keyCode == KeyEvent.KEYCODE_BUTTON_A
-                || keyCode == KeyEvent.KEYCODE_BUTTON_SELECT;
-    }
-
-    @Override
-    public boolean onKeyUp(int keyCode, KeyEvent event) {
-        // 控制栏收起时按确定：只是展开工具栏，不暂停。
-        if (!toolbarFocused() && isToolbarOpenKey(keyCode)) {
-            showToolbar();
-            return true;
-        }
-        return super.onKeyUp(keyCode, event);
     }
 
     private void showPlaybackMenu(){
