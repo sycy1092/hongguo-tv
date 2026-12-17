@@ -125,14 +125,14 @@ public class LibraryActivity extends TvActivity {
         content.removeAllViews();sync.setText(library.syncing()?"正在同步…":"同步手机记录");sync.setEnabled(Account.load(this).loggedIn()&&!library.syncing());
         List<List<View>> focus=new ArrayList<>();int total;
         if(favorites){List<Api.Series> all=library.store().favorites(owner);List<Api.Series> filtered=new ArrayList<>();for(Api.Series s:all)if(query.isEmpty()||s.title.toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT))||s.seriesId.equals(query))filtered.add(s);total=filtered.size();
-            List<Api.Series> page=filtered.subList(0,Math.min(total,loaded));for(int from=0;from<page.size();from+=5){LinearLayout row=TvUi.row(this);List<View> cells=new ArrayList<>();for(int i=0;i<5;i++){if(from+i>=page.size()){row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));continue;}Api.Series s=page.get(from+i);View card=favoriteCard(s);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(138),-2);p.setMargins(0,0,i==4?0:dp(14),dp(14));row.addView(card,p);cells.add(card);}content.addView(row);focus.add(cells);}
+            List<Api.Series> page=filtered.subList(0,Math.min(total,loaded));for(int from=0;from<page.size();from+=5){LinearLayout row=TvUi.row(this);row.setGravity(android.view.Gravity.TOP);List<View> cells=new ArrayList<>();for(int i=0;i<5;i++){if(from+i>=page.size()){row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));continue;}Api.Series s=page.get(from+i);View card=favoriteCard(s);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(138),-2);p.setMargins(0,0,i==4?0:dp(14),dp(14));row.addView(card,p);cells.add(card);}content.addView(row);focus.add(cells);}
         }else{
             total=library.store().count(owner,query);List<WatchRecord> rows=library.store().page(owner,query,0,Math.min(total,loaded));String group="";List<WatchRecord> needMeta=new ArrayList<>();List<WatchRecord> groupRows=new ArrayList<>();
             for(WatchRecord record:rows){String date=date(record.watchedAt);if(!date.equals(group)){group=date;TextView title=TvUi.heading(this,date,18);title.setPadding(0,dp(14),0,dp(12));content.addView(title);}
                 groupRows.add(record);
                 if((record.title.isEmpty()||record.cover.isEmpty())&&requestedMetadata.add(record.seriesId))needMeta.add(record);
                 boolean lastInGroup=groupRows.size()%5==0||record==rows.get(rows.size()-1);
-                if(lastInGroup){List<View> cells=new ArrayList<>();LinearLayout cardRow=TvUi.row(this);
+                if(lastInGroup){List<View> cells=new ArrayList<>();LinearLayout cardRow=TvUi.row(this);cardRow.setGravity(android.view.Gravity.TOP);
                     for(WatchRecord item:groupRows){View card=historyCard(item);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(138),-2);p.setMargins(0,0,dp(14),dp(14));cardRow.addView(card,p);cells.add(card);}
                     content.addView(cardRow);focus.add(cells);groupRows.clear();}
             }
@@ -146,6 +146,7 @@ public class LibraryActivity extends TvActivity {
         lastTotal=total;
         if(!focus.isEmpty()){for(View v:focus.get(0))v.setNextFocusUpId(search.getId());List<View> last=focus.get(focus.size()-1);boolean more=loaded<total;for(View v:last)v.setNextFocusDownId(more?v.getId():focus.get(0).get(0).getId());search.setNextFocusDownId(focus.get(0).get(0).getId());}
         content.post(()->{if(isDestroyed())return;if(contained&&tag!=null){View restored=content.findViewWithTag(tag);if(restored!=null)restored.requestFocus();else if(!focus.isEmpty())focus.get(0).get(0).requestFocus();}scroll.scrollTo(0,scrollY);});
+
     }
     /** 历史卡片：海报 + 删除模式下的删除标记 + 多行剧名 + 底部进度条，宽度就是海报宽度。 */
     private View historyCard(WatchRecord r){
@@ -318,7 +319,7 @@ public class LibraryActivity extends TvActivity {
         heading.setPadding(0,dp(16),0,dp(12));
         content.addView(heading);
         for(int from=0;from<items.size();from+=5){
-            LinearLayout row=TvUi.row(this);List<View> cells=new ArrayList<>();
+            LinearLayout row=TvUi.row(this);row.setGravity(android.view.Gravity.TOP);List<View> cells=new ArrayList<>();
             for(int i=0;i<5;i++){
                 if(from+i>=items.size()){break;}
                 View card=reserveCard(items.get(from+i));

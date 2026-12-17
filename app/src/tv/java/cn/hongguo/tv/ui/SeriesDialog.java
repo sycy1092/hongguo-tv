@@ -130,7 +130,7 @@ final class SeriesDialog {
             LinearLayout row=TvUi.row(activity);TextView error=TvUi.text(activity,seasonError,14,TvUi.DIM);row.addView(error,new LinearLayout.LayoutParams(0,-2,1));TextView retry=TvUi.button(activity,"重试季信息",false,()->{loadOverview(true,generation,series.seriesId);render();});retry.setTag("detail-seasons-retry");row.addView(retry);body.addView(row);focus.add(java.util.Collections.singletonList(retry));
         }else if(overview!=null&&"ambiguous".equals(overview.status)){body.addView(TvUi.text(activity,"存在不同版本，暂未合并为同一季列表。",14,TvUi.DIM));}
         else if(overview!=null&&overview.items.size()>1){
-            for(int from=0;from<overview.items.size();from+=2){LinearLayout row=TvUi.row(activity);List<View> cells=new ArrayList<>();
+            for(int from=0;from<overview.items.size();from+=2){LinearLayout row=TvUi.row(activity);row.setGravity(android.view.Gravity.TOP);List<View> cells=new ArrayList<>();
                 for(int i=from;i<Math.min(from+2,overview.items.size());i++){SeasonRepository.Season season=overview.items.get(i);boolean selected=season.series.seriesId.equals(series.seriesId);
                     String text="第 "+season.number+" 季"+(selected?" · 当前季":"")+"\n"+season.series.title+"\n"+season.series.episodeCount+" 集";
                     TextView card=TvUi.tab(activity,text,selected,()->selectSeason(season.series));card.setTag("detail-season:"+season.series.seriesId);card.setContentDescription("查看第 "+season.number+" 季，"+season.series.title+"，共 "+season.series.episodeCount+" 集");card.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);card.setPadding(dp(16),dp(10),dp(16),dp(10));card.setTextSize(14);card.setMaxLines(4);
