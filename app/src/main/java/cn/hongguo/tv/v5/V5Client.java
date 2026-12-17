@@ -22,16 +22,47 @@ public final class V5Client {
 
     private V5Client() {}
 
+    private static final int V5_SDK_IMAGE_SIZE = 4501136;
+
     private static synchronized boolean prepare(Context context) {
         if (materials != null && image != null) return true;
         try {
             byte[] config = readAsset(context, "sdk-app-config.encoded");
             materials = V5Codec.decodeAppConfig(config, "8662");
-            File library = new File(context.getApplicationInfo().nativeLibraryDir, "libhongguo_signer.so");
-            image = V5Codec.readSdkImage(cn.hongguo.tv.util.Io.readFile(library));
+            image = V5Codec.readSdkImage(sdkImage(context));
             return V5Digest.initialize(context);
         } catch (Throwable error) {
             return false;
+        }
+    }
+
+    /**
+     * V5 需要的“signer 素材”嵌在 4.5 MB 的 64 位 libhongguo_signer.so 里。
+     *
+     * <p>32 位盒子（如 Android 5.1 的 HiTV-M1）解出来的 libhongguo_signer.so 是
+     * 32 位版本，大小只有 668 KB，按原逻辑读图会因尺寸不符直接失败（表现为
+     * 「v5 素材不可用」）。APK 里 arm64-v8a 那份 64 位 .so 一直都在，直接从 APK
+     * 的 lib/arm64-v8a/ 条目读出素材数据即可（只当数据用，不会加载 64 位代码）。
+     */
+    private static byte[] sdkImage(Context context) throws IOException {
+        try {
+            File library = new File(context.getApplicationInfo().nativeLibraryDir, "libhongguo_signer.so");
+            byte[] image = cn.hongguo.tv.util.Io.readFile(library);
+            if (image != null && image.length == V5_SDK_IMAGE_SIZE) return image;
+        } catch (Throwable ignored) {
+            // 32 位设备：继续从 APK 里取 64 位素材。
+        }
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(context.getApplicationInfo().sourceDir)) {
+            java.util.zip.ZipEntry entry = zip.getEntry("lib/arm64-v8a/libhongguo_signer.so");
+            if (entry == null) throw new IOException("apk 缺少 signer 素材");
+            try (java.io.InputStream in = zip.getInputStream(entry)) {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(
+                        entry.getSize() > 0 ? (int) entry.getSize() : 65536);
+                byte[] block = new byte[8192];
+                int count;
+                while ((count = in.read(block)) > 0) out.write(block, 0, count);
+                return out.toByteArray();
+            }
         }
     }
 
