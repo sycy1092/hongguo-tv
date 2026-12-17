@@ -167,6 +167,9 @@ dependencies {
     implementation('net.java.dev.jna:jna:5.13.0') {
         exclude group: 'net.java.dev.jna', module: 'jna-platform'
     }
+    // Android 5 的系统 MediaPlayer 没有倍速 API（setPlaybackParams 是 API 23 才有）。
+    // 老盒子改用 ExoPlayer 播放（MediaCodec 硬解 + 自带音频变速）；Android 6+ 仍走系统播放器。
+    implementation('com.google.android.exoplayer:exoplayer-core:2.18.1')
 }
 
 gradle.taskGraph.whenReady { graph ->
