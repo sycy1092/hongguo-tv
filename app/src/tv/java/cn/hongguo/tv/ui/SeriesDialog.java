@@ -33,7 +33,6 @@ final class SeriesDialog {
     private final LibraryRepository library;
     private final ExecutorService loader=Executors.newFixedThreadPool(2);
     private final Api api;
-    private final SeasonRepository seasons;
     private SeasonRepository.Overview overview;
     private String seasonError="";
     private boolean seasonsLoading;
@@ -49,7 +48,7 @@ final class SeriesDialog {
     private boolean missingResume;
     private String intro="";
     private final Runnable updated=this::render;
-    private SeriesDialog(TvActivity a,Api.Series s,LibraryRepository l){activity=a;series=s;library=l;intro=s.intro;api=new Api(a);seasons=new SeasonRepository(api);}
+    private SeriesDialog(TvActivity a,Api.Series s,LibraryRepository l){activity=a;series=s;library=l;intro=s.intro;api=new Api(a);}
     private void show(SeriesEpisodes available){
         missingResume = available != null;
         LinearLayout page=TvUi.column(activity);page.setBackground(TvFocus.round(activity,20,TvUi.BG,0xFF3D4D64,1));page.setPadding(dp(28),dp(24),dp(28),dp(24));
@@ -91,7 +90,8 @@ final class SeriesDialog {
     }
     private void loadOverview(boolean refresh,int request,String sid){
         if(dismissed||loader.isShutdown())return;seasonsLoading=true;seasonError="";
-        loader.execute(()->{try{SeasonRepository.Overview result=seasons.overview(sid,refresh);activity.runOnUiThread(()->{if(!active(request,sid))return;overview=result;seasonsLoading=false;render();});}catch(Exception error){activity.runOnUiThread(()->{if(!active(request,sid))return;seasonsLoading=false;seasonError="季信息暂时未能加载，当前剧集可正常播放。";render();});}});
+        final Api.Series snapshot=series;
+        loader.execute(()->{try{SeasonRepository.Overview result=cn.hongguo.tv.cache.SeasonCell.overview(api,sid,snapshot.title,snapshot.cover,snapshot.episodeCount);activity.runOnUiThread(()->{if(!active(request,sid))return;overview=result;seasonsLoading=false;render();});}catch(Exception error){activity.runOnUiThread(()->{if(!active(request,sid))return;seasonsLoading=false;seasonError="季信息暂时未能加载，当前剧集可正常播放。";render();});}});
     }
     private void selectSeason(Api.Series selected){
         if(dismissed||selected.seriesId.equals(series.seriesId))return;

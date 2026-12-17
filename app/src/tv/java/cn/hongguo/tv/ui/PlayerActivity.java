@@ -124,11 +124,8 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     private boolean foreground;
     private android.app.AlertDialog playbackMenu;
     private android.app.AlertDialog episodePicker;
-    private android.app.AlertDialog seasonPicker;
     private android.app.AlertDialog qualityPicker;
     private android.app.AlertDialog speedPicker;
-    private TextView seasonsView;
-    private SeasonRepository seasons;
     private SeasonRepository.Overview seasonOverview;
     /** 选集面板里正在预览的另一季（null = 当前播放季）。 */
     private SeasonRepository.Season pickerSeason;
@@ -151,7 +148,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             this.number=episode.num;this.episodeIndex=index;this.cap=cap;
         }
     }
-    private boolean overviewBusy, showSeasonsWhenReady, nextPreparing, switchingSeason;
+    private boolean overviewBusy, nextPreparing, switchingSeason;
     private String overviewError = "", nextError = "";
     private SeasonTarget nextTarget;
     private SeasonRepository.Season retrySeason;
@@ -229,7 +226,6 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         library = cn.hongguo.tv.cache.LibraryRepository.get(this);
         playbackOwner = library.owner();
         playbackIdentity = cn.hongguo.tv.account.Account.load(this).sessionIdentity();
-        seasons = new SeasonRepository(api);
         seasonPlayback.enter(seriesId, playbackIdentity);
         requestedStartPosition = getIntent().getLongExtra("start_position_ms",-1);
         autoplay = getPreferences(0).getBoolean("autoplay",true);
@@ -362,8 +358,6 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         addToolbarButton(actions, speedView);
         TextView episodeView = TvUi.button(this, "选集", false, this::showEpisodePicker);
         addToolbarButton(actions, episodeView);
-        seasonsView = TvUi.button(this, "全部季", false, this::showSeasonPicker);
-        addToolbarButton(actions, seasonsView);
         favView = TvUi.button(this, "追剧", false, this::toggleFavorite);
         addToolbarButton(actions, favView);
         updateQualityLabel();
@@ -853,10 +847,8 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         armAfterSeekAdvance = false;
         ui.removeCallbacks(armSeekCompletion);
         overviewBusy = false;
-        showSeasonsWhenReady = false;
         nextPreparing = false;
         switchingSeason = false;
-        updateSeasonLabel();
     }
 
     private void cancelEpisodePreparation() {
@@ -864,53 +856,36 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         if (episodePreparation != null) { episodePreparation.cancel(); episodePreparation = null; }
     }
 
-    private void updateSeasonLabel() {
-        if (seasonsView != null) seasonsView.setText(overviewBusy ? "全部季 · 查询中"
-                : !overviewError.isEmpty() ? "全部季 · 重试" : "全部季");
-    }
-
     private void checkSeasonTail() {
         if (foreground && !episodes.isEmpty() && index >= Math.max(0, episodes.size() - 3))
-            loadSeasonOverview(false, false);
+            loadSeasonOverview();
     }
 
-    private void loadSeasonOverview(boolean refresh, boolean showPicker) {
+    private void loadSeasonOverview() {
         if (!foreground || !playbackUiActive() || !samePlaybackAccount()) return;
-        if (!refresh && seasonOverview != null && seriesId.equals(seasonOverview.seriesId)) {
-            if (showPicker) displaySeasonPicker();
+        if (seasonOverview != null && seriesId.equals(seasonOverview.seriesId)) {
             prepareNextSeason();
             return;
         }
-        if (overviewBusy) { showSeasonsWhenReady |= showPicker; return; }
+        if (overviewBusy) return;
         overviewBusy = true;
-        showSeasonsWhenReady = showPicker;
         overviewError = "";
-        updateSeasonLabel();
         final SeasonPlaybackCoordinator.Ticket ticket = seasonPlayback.ticket();
         final String seasonTitle = seriesTitle == null ? "" : seriesTitle;
+        final String seasonCover = seriesCover == null ? "" : seriesCover;
+        final int currentEpisodes = episodes.size();
         new Thread(() -> {
             try {
-                SeasonRepository.Overview fetched;
-                // 官方「系列剧」单元一次给全，优先用它，不会因为搜索分页丢季。
-                List<SeasonRepository.Season> cell =
-                        cn.hongguo.tv.cache.SeasonCell.read(api, ticket.seriesId);
-                if (cell.size() > 1) {
-                    fetched = SeasonRepository.Overview.of(ticket.seriesId, cell, "official-cell");
-                } else {
-                    try {
-                        fetched = seasons.overview(ticket.seriesId, refresh);
-                    } catch (Exception official) {
-                        // 官方详情读不到时按标题家族再找一次，别让「全部季」直接报错。
-                        fetched = seasons.overviewByTitle(ticket.seriesId, seasonTitle);
-                    }
-                }
+                // 季列表固定读官方「系列剧」单元（桌面版 season_cell、手机版 SeasonCell
+                // 是同一个接口 /reading/bookapi/plan/v），不按标题去搜索结果里拼；
+                // 没有这个单元就按单季处理。
+                SeasonRepository.Overview fetched = cn.hongguo.tv.cache.SeasonCell.overview(
+                        api, ticket.seriesId, seasonTitle, seasonCover, currentEpisodes);
                 final SeasonRepository.Overview result = fetched;
                 ui.post(() -> {
                     if (!currentSeasonWork(ticket)) return;
                     overviewBusy = false;
                     seasonOverview = result;
-                    updateSeasonLabel();
-                    if (showSeasonsWhenReady) { showSeasonsWhenReady = false; displaySeasonPicker(); }
                     // 选集面板开着时季列表才回来：刷新面板，把季 tab 显示出来。
                     refreshEpisodePicker();
                     prepareNextSeason();
@@ -920,48 +895,14 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                 ui.post(() -> {
                     if (!currentSeasonWork(ticket)) return;
                     overviewBusy = false;
-                    overviewError = "暂时读取不到全部季，请重试";
-                    updateSeasonLabel();
-                    if (showSeasonsWhenReady || seasonPlayback.ended()) {
-                        showSeasonsWhenReady = false;
+                    overviewError = "暂时读取不到季信息，请重试";
+                    if (seasonPlayback.ended()) {
                         setStatus(overviewError);
                         showOverlay();
                     }
                 });
             }
         }, "season-overview").start();
-    }
-
-    private void showSeasonPicker() {
-        if (!foreground || !playbackUiActive()) return;
-        showOverlay();
-        if (seasonPicker != null && seasonPicker.isShowing()) return;
-        loadSeasonOverview(!overviewError.isEmpty(), true);
-    }
-
-    private void displaySeasonPicker() {
-        if (seasonOverview == null || seasonOverview.items.isEmpty()
-                || seasonPicker != null && seasonPicker.isShowing()) return;
-        List<SeasonRepository.Season> items = seasonOverview.items;
-        String[] labels = new String[items.size()];
-        int selected = -1;
-        for (int i = 0; i < items.size(); i++) {
-            SeasonRepository.Season season = items.get(i);
-            boolean current = seriesId.equals(season.series.seriesId);
-            if (current) selected = i;
-            labels[i] = "第 " + season.number + " 季 · " + season.series.title + " · "
-                    + season.series.episodeCount + " 集" + (current ? " · 正在播放" : "");
-        }
-        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(this)
-                .setTitle("全部季")
-                .setSingleChoiceItems(labels, selected, (dialog, which) -> {
-                    dialog.dismiss();
-                    selectSeason(items.get(which));
-                }).setNegativeButton("返回播放", null)
-                .setNeutralButton("刷新", (dialog, which) -> loadSeasonOverview(true, true));
-        if (!nextError.isEmpty() && retrySeason != null)
-            builder.setPositiveButton("重试切季", (dialog, which) -> selectSeason(retrySeason));
-        seasonPicker = builder.show();
     }
 
     private void prepareNextSeason() {
@@ -1080,7 +1021,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                 foreground && playbackUiActive() && samePlaybackAccount(), autoplay) || switchingSeason) return;
         if (seasonOverview == null || !seriesId.equals(seasonOverview.seriesId)) {
             setStatus(overviewError.isEmpty() ? "本季播放完毕 · 正在查找下一季…" : overviewError);
-            if (overviewError.isEmpty()) loadSeasonOverview(false, false);
+            if (overviewError.isEmpty()) loadSeasonOverview();
         } else if (seasonOverview.next == null) {
             seasonPlayback.consumed();
             setStatus("全部季已播放完毕");
@@ -1105,7 +1046,6 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         ++loadGeneration;
         ++favoriteGeneration;
         if (episodePicker != null) { episodePicker.dismiss(); episodePicker = null; }
-        if (seasonPicker != null) { seasonPicker.dismiss(); seasonPicker = null; }
         if (playbackMenu != null) { playbackMenu.dismiss(); playbackMenu = null; }
         releasePlayer();
         seriesId = target.season.series.seriesId;
@@ -1123,7 +1063,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         favorited = false; favoriteKnown = false; favoriteBusy = false;
         titleView.setText(seriesTitle + "  第 " + episodes.get(index).num + " 集");
         timeView.setText(""); bar.setProgress(0);
-        updateQualityLabel(); updateFavoriteLabel(); updateSeasonLabel();
+        updateQualityLabel(); updateFavoriteLabel();
         setStatus("第 " + target.season.number + " 季准备就绪");
         startPlayback(target.file, episodes.get(index).num);
         loadFavoriteState();
@@ -1139,7 +1079,6 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         if (overlay == null || !foreground || isFinishing() || isDestroyed()) return;
         // 选清晰度/倍速/选集等弹窗还开着的时候不算空闲，等弹窗关掉再重新计时。
         if (episodePicker != null && episodePicker.isShowing()
-                || seasonPicker != null && seasonPicker.isShowing()
                 || playbackMenu != null && playbackMenu.isShowing()
                 || qualityPicker != null && qualityPicker.isShowing()
                 || speedPicker != null && speedPicker.isShowing()) {
@@ -1465,14 +1404,13 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         java.util.List<String> labels=new java.util.ArrayList<>();
         java.util.List<Integer> actions=new java.util.ArrayList<>();
         labels.add("选集 · 当前第 "+episodes.get(index).num+" 集");actions.add(0);
-        labels.add("全部季");actions.add(1);
         labels.add("清晰度 · "+(actualDefinition.isEmpty()?CAP_NAMES[capIndex]:actualDefinition));actions.add(2);
         if(SPEED_SUPPORTED){labels.add("倍速 · "+trimSpeed()+"×");actions.add(3);}
         else {labels.add("倍速 · 本机不支持");actions.add(7);}
         labels.add("画面 · "+MODE_NAMES[aspectMode]);actions.add(4);
         labels.add(autoplay?"关闭自动连播":"开启自动连播");actions.add(5);
         labels.add(favorited?"取消追剧":"加入追剧");actions.add(6);
-        playbackMenu=new android.app.AlertDialog.Builder(this).setTitle("播放设置").setItems(labels.toArray(new String[0]),(d,which)->{switch(actions.get(which)){case 0:showEpisodePicker();break;case 1:showSeasonPicker();break;case 2:showQualityPicker();break;case 3:cycleSpeed();break;case 4:cycleAspect();break;case 5:toggleAutoplay();break;case 6:toggleFavorite();break;case 7:setStatus("当前盒子（Android 5）不支持倍速，Android 6 及以上可用");showOverlay();break;}}).setNegativeButton("返回播放",null).show();
+        playbackMenu=new android.app.AlertDialog.Builder(this).setTitle("播放设置").setItems(labels.toArray(new String[0]),(d,which)->{switch(actions.get(which)){case 0:showEpisodePicker();break;case 2:showQualityPicker();break;case 3:cycleSpeed();break;case 4:cycleAspect();break;case 5:toggleAutoplay();break;case 6:toggleFavorite();break;case 7:setStatus("当前盒子（Android 5）不支持倍速，Android 6 及以上可用");showOverlay();break;}}).setNegativeButton("返回播放",null).show();
     }
 
     /** 清晰度选择：直接列出可用档位，不用循环猜。 */
@@ -1545,7 +1483,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         if (!keepPreview) { pickerSeason = null; pickerEpisodes = null; }
         showOverlay();
         // 季列表还没拿到或不是当前剧的：顺手拉一次，拿到后会刷新面板，把季 tab 显示出来。
-        if (seasonOverview == null || !seriesId.equals(seasonOverview.seriesId)) loadSeasonOverview(false, false);
+        if (seasonOverview == null || !seriesId.equals(seasonOverview.seriesId)) loadSeasonOverview();
         final boolean previewing = pickerSeason != null && pickerEpisodes != null
                 && !pickerSeason.series.seriesId.equals(seriesId);
         final List<Ep> view = previewing ? pickerEpisodes : episodes;
@@ -1912,7 +1850,6 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         if (overlay != null) overlay.animate().cancel();
         if (playbackMenu != null) playbackMenu.dismiss();
         if (episodePicker != null) episodePicker.dismiss();
-        if (seasonPicker != null) seasonPicker.dismiss();
         releasePlayer();
         if (cache != null) new Thread(() -> { synchronized (preparationLock) { cache.trim(); } }, "cache-trim").start();
         super.onDestroy();

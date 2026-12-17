@@ -18,7 +18,7 @@ public final class SeasonCell {
     private SeasonCell() {
     }
 
-    /** 读官方系列剧；任何异常都返回空列表，调用方自己回退到搜索链路。 */
+    /** 官方系列剧；任何异常都返回空列表，调用方自己回退到官方详情链路。 */
     public static List<SeasonRepository.Season> read(Api api, String seriesId) {
         List<SeasonRepository.Season> out = new ArrayList<>();
         if (api == null || seriesId == null || seriesId.isEmpty()) return out;
@@ -46,6 +46,35 @@ public final class SeasonCell {
         } catch (Exception ignored) {
         }
         return out;
+    }
+
+    /**
+     * 直接把官方「系列剧」cell 转成季概览（桌面版 season_cell 和手机版读的是同一个接口）。
+     *
+     * <p>cell 里没有当前季时（单季剧，或上游没给这个单元），只放当前季一项；
+     * 不再按标题去搜索结果里拼季列表。</p>
+     */
+    public static SeasonRepository.Overview overview(Api api, String seriesId,
+                                                     String title, String cover, int episodeCount) {
+        List<SeasonRepository.Season> items = new ArrayList<>(read(api, seriesId));
+        boolean hasCurrent = false;
+        for (SeasonRepository.Season item : items) {
+            if (seriesId.equals(item.series.seriesId)) {
+                hasCurrent = true;
+                break;
+            }
+        }
+        if (!hasCurrent) {
+            Api.Series current = new Api.Series();
+            current.seriesId = seriesId;
+            current.title = title == null ? "" : title;
+            current.cover = cover == null ? "" : cover;
+            current.episodeCount = Math.max(0, episodeCount);
+            int number = cn.hongguo.tv.api.SeasonMatcher.parseTitle(current.title).index;
+            if (number <= 0) number = 1;
+            items.add(SeasonRepository.Season.of(number, current, 1));
+        }
+        return SeasonRepository.Overview.of(seriesId, items, "official-cell");
     }
 
     /** sub_title_list 里 data_type=27 的是热度文案。 */
