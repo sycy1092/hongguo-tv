@@ -38,6 +38,9 @@ public class LibraryActivity extends TvActivity {
     private View firstRecordAction;
     private boolean favorites;
     private boolean reservations;
+    /** 删除模式：顶部右侧点「删除」后，每张卡片出现删除标记，点哪张删哪张。 */
+    private boolean deleteMode;
+    private TextView deleteToggle;
     private LinearLayout controlsRow,pagingRow;
     private final List<Reservations.Item> reserveItems=new ArrayList<>();
     private String reserveError="";
@@ -81,7 +84,13 @@ public class LibraryActivity extends TvActivity {
         LinearLayout.LayoutParams toggleLp=new LinearLayout.LayoutParams(dp(96),dp(44));
         toggleLp.setMargins(0,0,dp(12),0);
         header.addView(searchToggle,toggleLp);
-        header.addView(sync);root.addView(header);
+        header.addView(sync);
+        deleteToggle=TvUi.button(this,"删除",false,()->{deleteMode=!deleteMode;render();});
+        deleteToggle.setTag("library-delete-toggle");
+        LinearLayout.LayoutParams deleteLp=new LinearLayout.LayoutParams(dp(96),dp(44));
+        deleteLp.setMargins(dp(12),0,0,0);
+        header.addView(deleteToggle,deleteLp);
+        root.addView(header);
         summary=TvUi.text(this,"",14,TvUi.DIM);summary.setPadding(0,dp(14),0,dp(18));root.addView(summary);
         controlsRow=TvUi.row(this);LinearLayout controls=controlsRow;
         search=new EditText(this);search.setId(View.generateViewId());search.setTag("history-search");search.setSingleLine(true);search.setHint(favorites?"搜索追剧作品":"搜索全部观看历史");search.setTextSize(16);search.setTextColor(TvUi.TEXT);search.setHintTextColor(TvUi.DIM);search.setPadding(dp(16),0,dp(16),0);search.setBackground(TvFocus.stateBg(this,12,TvUi.SURFACE,0xFF263750,0xFF324259,TvUi.ACCENT));search.setText(query);controls.addView(search,new LinearLayout.LayoutParams(0,dp(46),1));
@@ -94,6 +103,7 @@ public class LibraryActivity extends TvActivity {
     }
     private void render(){
         if(isDestroyed()||content==null)return;
+        if(deleteToggle!=null)deleteToggle.setText(deleteMode?"完成":"删除");
         if(reservations){renderReservations();return;}
         String owner=library.owner();if(!currentOwner.equals(owner)){offset=0;currentOwner=owner;requestedMetadata.clear();}
         View old=getCurrentFocus();Object tag=old==null?null:old.getTag();boolean contained=isWithin(old,content);int scrollY=scroll.getScrollY();
@@ -121,7 +131,7 @@ public class LibraryActivity extends TvActivity {
         content.post(()->{if(isDestroyed())return;if(contained&&tag!=null){View restored=content.findViewWithTag(tag);if(restored!=null)restored.requestFocus();else if(!focus.isEmpty())focus.get(0).get(0).requestFocus();}scroll.scrollTo(0,scrollY);});
     }
     private int adjustOffset(int total){return total==0?0:Math.min(offset,(total-1)/PAGE_SIZE*PAGE_SIZE);}
-    /** 历史卡片：海报 + 右上角删除 + 单行剧名 + 底部进度条，宽度就是海报宽度。 */
+    /** 历史卡片：海报 + 删除模式下的删除标记 + 两行剧名 + 底部进度条，宽度就是海报宽度。 */
     private View historyCard(WatchRecord r){
         LinearLayout card=TvUi.column(this);
         card.setId(View.generateViewId());
@@ -131,25 +141,11 @@ public class LibraryActivity extends TvActivity {
 
         FrameLayout posterBox=new FrameLayout(this);
         posterBox.addView(TvUi.poster(this,r.cover,126,134));
-        TextView delete=new TextView(this);
-        delete.setText("✕");
-        delete.setTextSize(14);
-        delete.setTextColor(0xFF101010);
-        delete.setGravity(Gravity.CENTER);
-        delete.setBackground(TvFocus.round(this,13,0xF2FFFFFF,0x66000000,1));
-        delete.setFocusable(true);
-        delete.setFocusableInTouchMode(true);
-        delete.setClickable(true);
-        delete.setTag("remove:"+r.seriesId);
-        delete.setContentDescription("删除 "+r.title+" 的观看记录");
-        delete.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setTitle("移除这条本机历史？").setMessage("只移除电视端的显示记录；手机和云端历史保留，之后重新观看会再次记录。").setNegativeButton("保留",null).setPositiveButton("移除",(d,w)->{library.store().remove(library.owner(),r.seriesId);render();}).show());
-        FrameLayout.LayoutParams deleteLp=new FrameLayout.LayoutParams(dp(26),dp(26),Gravity.TOP|Gravity.RIGHT);
-        deleteLp.setMargins(0,dp(4),dp(4),0);
-        posterBox.addView(delete,deleteLp);
+        if(deleteMode)posterBox.addView(deleteBadge("remove:"+r.seriesId,r.title),deleteLp());
         card.addView(posterBox,new LinearLayout.LayoutParams(dp(126),dp(134)));
 
         TextView title=TvUi.heading(this,r.title.isEmpty()?"旧版记录":r.title,14);
-        title.setSingleLine();
+        title.setMaxLines(2);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setPadding(dp(2),dp(4),dp(2),0);
         card.addView(title,new LinearLayout.LayoutParams(dp(126),-2));
@@ -164,12 +160,49 @@ public class LibraryActivity extends TvActivity {
 
 
         card.setContentDescription((r.title.isEmpty()?r.seriesId:r.title)+"，第 "+r.episode+" 集");
-        card.setOnClickListener(v->{Api.Series s=new Api.Series();s.seriesId=r.seriesId;s.title=r.title.isEmpty()?"继续观看":r.title;s.cover=r.cover;s.episodeCount=r.total;SeriesDialog.show(this,s,library);});
+        card.setOnClickListener(v->{
+            if(deleteMode){confirmDelete("观看记录",r.title.isEmpty()?r.seriesId:r.title,()->{library.store().remove(library.owner(),r.seriesId);render();});return;}
+            Api.Series s=new Api.Series();s.seriesId=r.seriesId;s.title=r.title.isEmpty()?"继续观看":r.title;s.cover=r.cover;s.episodeCount=r.total;SeriesDialog.show(this,s,library);
+        });
         return card;
     }
     private View favoriteCard(Api.Series s){
-        LinearLayout card=TvUi.column(this);card.setId(View.generateViewId());card.setTag("favorite:"+s.seriesId);card.setPadding(dp(8),dp(8),dp(8),dp(12));TvFocus.applyCard(card,this,12);card.addView(TvUi.poster(this,s.cover,126,134));TextView title=TvUi.heading(this,s.title.isEmpty()?"已追剧":s.title,14);title.setSingleLine();title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(4),dp(8),dp(4),0);card.addView(title,new LinearLayout.LayoutParams(dp(126),-2));WatchRecord r=library.store().find(library.owner(),s.seriesId);TextView count=TvUi.text(this,r==null?(s.episodeCount>0?s.episodeCount+" 集":"已追剧"):"看到第 "+r.episode+" 集",11,TvUi.ACCENT);
-        count.setSingleLine();count.setEllipsize(android.text.TextUtils.TruncateAt.END);count.setPadding(dp(2),dp(4),dp(2),0);card.addView(count,new LinearLayout.LayoutParams(dp(126),-2));card.setOnClickListener(v->SeriesDialog.show(this,s,library));return card;
+        LinearLayout card=TvUi.column(this);card.setId(View.generateViewId());card.setTag("favorite:"+s.seriesId);card.setPadding(dp(8),dp(8),dp(8),dp(12));TvFocus.applyCard(card,this,12);
+        FrameLayout posterBox=new FrameLayout(this);
+        posterBox.addView(TvUi.poster(this,s.cover,126,134));
+        if(deleteMode)posterBox.addView(deleteBadge("remove:"+s.seriesId,s.title),deleteLp());
+        card.addView(posterBox,new LinearLayout.LayoutParams(dp(126),dp(134)));
+        TextView title=TvUi.heading(this,s.title.isEmpty()?"已追剧":s.title,14);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(4),dp(8),dp(4),0);card.addView(title,new LinearLayout.LayoutParams(dp(126),-2));WatchRecord r=library.store().find(library.owner(),s.seriesId);TextView count=TvUi.text(this,r==null?(s.episodeCount>0?s.episodeCount+" 集":"已追剧"):"看到第 "+r.episode+" 集",11,TvUi.ACCENT);
+        count.setSingleLine();count.setEllipsize(android.text.TextUtils.TruncateAt.END);count.setPadding(dp(2),dp(4),dp(2),0);card.addView(count,new LinearLayout.LayoutParams(dp(126),-2));
+        card.setOnClickListener(v->{
+            if(deleteMode){confirmDelete("追剧",s.title.isEmpty()?"已追剧":s.title,()->library.favorite(s,false,result->{if(!result.ok())android.widget.Toast.makeText(this,"取消追剧失败："+result.error,android.widget.Toast.LENGTH_SHORT).show();render();}));return;}
+            SeriesDialog.show(this,s,library);
+        });
+        return card;
+    }
+    private TextView deleteBadge(String tag,String title){
+        TextView delete=new TextView(this);
+        delete.setText("✕");
+        delete.setTextSize(14);
+        delete.setTextColor(0xFF101010);
+        delete.setGravity(Gravity.CENTER);
+        delete.setBackground(TvFocus.round(this,13,0xF2FFFFFF,0x66000000,1));
+        delete.setFocusable(false);
+        delete.setFocusableInTouchMode(false);
+        delete.setClickable(true);
+        delete.setTag(tag);
+        delete.setContentDescription("删除 "+title);
+        return delete;
+    }
+    private FrameLayout.LayoutParams deleteLp(){
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(dp(26),dp(26),Gravity.TOP|Gravity.RIGHT);
+        lp.setMargins(0,dp(4),dp(4),0);
+        return lp;
+    }
+    /** 删除确认：点卡片（含右上角 ✕）后先确认再删。 */
+    private void confirmDelete(String what,String title,Runnable action){
+        new android.app.AlertDialog.Builder(this).setTitle("删除这条"+what+"？").setMessage(title)
+                .setNegativeButton("取消",null).setPositiveButton("删除",(d,w)->action.run()).show();
     }
     private String date(long time){if(time<=0)return "旧版记录 · 观看时间未知";java.util.Calendar today=java.util.Calendar.getInstance();today.set(java.util.Calendar.HOUR_OF_DAY,0);today.set(java.util.Calendar.MINUTE,0);today.set(java.util.Calendar.SECOND,0);today.set(java.util.Calendar.MILLISECOND,0);long start=today.getTimeInMillis();if(time>=start)return "今天";today.add(java.util.Calendar.DAY_OF_MONTH,-1);if(time>=today.getTimeInMillis())return "昨天";return new SimpleDateFormat("yyyy 年 M 月 d 日",Locale.CHINA).format(new Date(time));}
     private boolean isWithin(View view,ViewGroup parent){while(view!=null){if(view==parent)return true;android.view.ViewParent p=view.getParent();view=p instanceof View?(View)p:null;}return false;}
@@ -207,7 +240,7 @@ public class LibraryActivity extends TvActivity {
         for(Reservations.Item item:reserveItems) if(item.online) online++; else offline++;
         summary.setText((loggedIn?"账号里的预约 · "+(offline+online)+" 部":"登录后同步账号里的预约")
                 +(offline>0?" · 待上线 "+offline:"")+(online>0?" · 已上线 "+online:"")
-                +"\n预约和取消在电脑版操作，这里只同步展示");
+                +"\n预约和取消都同步到账号；删除模式下点卡片右上角的 ✕ 取消预约");
         if(!reserveError.isEmpty()){
             LinearLayout empty=TvUi.column(this);empty.setPadding(dp(28),dp(40),dp(28),dp(36));
             empty.setBackground(TvFocus.round(this,18,TvUi.SURFACE,0,0));
@@ -276,9 +309,12 @@ public class LibraryActivity extends TvActivity {
         card.setTag("reserve:"+item.id);
         card.setPadding(dp(6),dp(6),dp(6),dp(8));
         TvFocus.applyCard(card,this,12);
-        card.addView(TvUi.poster(this,item.cover,126,134));
+        FrameLayout posterBox=new FrameLayout(this);
+        posterBox.addView(TvUi.poster(this,item.cover,126,134));
+        if(deleteMode&&!item.id.isEmpty())posterBox.addView(deleteBadge("remove:"+item.id,item.title),deleteLp());
+        card.addView(posterBox,new LinearLayout.LayoutParams(dp(126),dp(134)));
         TextView title=TvUi.heading(this,item.title.isEmpty()?"预约作品":item.title,14);
-        title.setSingleLine();title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setPadding(dp(4),dp(8),dp(4),0);
         card.addView(title,new LinearLayout.LayoutParams(-1,-2));
         TextView meta=TvUi.text(this,reserveMeta(item),11,item.online?TvUi.ACCENT:TvUi.DIM);
@@ -288,6 +324,11 @@ public class LibraryActivity extends TvActivity {
         card.addView(meta,new LinearLayout.LayoutParams(dp(126),-2));
         card.setContentDescription(item.title+"，"+reserveMeta(item));
         card.setOnClickListener(v->{
+            if(deleteMode){
+                if(item.id.isEmpty())return;
+                confirmDelete("预约",item.title.isEmpty()?"预约作品":item.title,()->cancelReservation(item));
+                return;
+            }
             if(item.online&&!item.id.isEmpty()){
                 Api.Series series=new Api.Series();
                 series.seriesId=item.id;
@@ -309,6 +350,26 @@ public class LibraryActivity extends TvActivity {
         if(item.publishAt>0)
             return "预计 "+new SimpleDateFormat("M月d日",Locale.CHINA).format(new Date(item.publishAt))+" 上线";
         return item.online?"已上线":"待上线";
+    }
+
+    /** 取消预约要走账号接口；成功后从当前列表移除，失败把原因显示出来。 */
+    private void cancelReservation(Reservations.Item item){
+        final Account snapshot=Account.load(this);
+        new Thread(()->{
+            String failure="";
+            try{ new AccountApi(this).setReservation(snapshot,item.id,false); }
+            catch(Exception error){failure=error.getMessage()==null?"取消预约失败":error.getMessage();}
+            final String message=failure;
+            runOnUiThread(()->{
+                if(isDestroyed())return;
+                if(!message.isEmpty()){
+                    android.widget.Toast.makeText(this,"取消预约失败："+message,android.widget.Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                reserveItems.remove(item);
+                render();
+            });
+        },"tv-reserve-cancel").start();
     }
 
     private int dp(int value){return TvUi.dp(this,value);}

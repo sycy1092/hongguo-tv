@@ -37,15 +37,26 @@ public final class V5Client {
 
     /** 取一集的 video_model；失败抛 IOException。 */
     public static JSONObject videoModel(Context context, String vid, File trace) throws IOException {
-        try {
-            return attempt(context, vid, trace);
-        } catch (IOException first) {
-            // 会话可能已经失效（上游常见表现：http 200 + 空 body）。丢掉 token 重建一次再试。
-            V5Session.append(trace, "v5 retry after " + first.getMessage() + "\n");
-            token = null;
-            ladon = 0;
-            return attempt(context, vid, trace);
+        IOException last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                return attempt(context, vid, trace);
+            } catch (IOException failure) {
+                last = failure;
+                // 会话可能已经失效（上游常见表现：http 200 + 空 body）。
+                // 只把内存里的 token 清空没用——ensure() 还会从 prefs 读回同一张
+                // 已失效的 token，所以必须连缓存一起丢掉再重建。
+                V5Session.append(trace, "v5 retry " + (attempt + 1) + " after " + failure.getMessage() + "\n");
+                V5Session.forget(context);
+                token = null;
+                ladon = 0;
+                if (attempt < 2) {
+                    try { Thread.sleep(500L * (attempt + 1)); }
+                    catch (InterruptedException stop) { Thread.currentThread().interrupt(); break; }
+                }
+            }
         }
+        throw last == null ? new IOException("v5 取流失败") : last;
     }
 
     private static JSONObject attempt(Context context, String vid, File trace) throws IOException {

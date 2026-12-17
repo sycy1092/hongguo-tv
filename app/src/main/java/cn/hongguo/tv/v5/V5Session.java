@@ -105,6 +105,12 @@ public final class V5Session {
         }
     }
 
+    /** 丢弃缓存会话，下次 ensure 必须重新交换。 */
+    public static void forget(Context context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove("token").remove("ladon").remove("saved_at").apply();
+    }
+
     public static byte[] post(V5Bootstrap.Request request) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(request.url).openConnection();
         try {

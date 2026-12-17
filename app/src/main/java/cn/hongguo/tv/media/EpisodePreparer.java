@@ -80,7 +80,33 @@ public final class EpisodePreparer {
         });
     }
 
+    /**
+     * 同一集同时只允许一个准备任务读写固定缓存文件。
+     *
+     * 后台预取和前台切集可能同时准备同一集（预取还没停下，切集已经进来），
+     * 两边都写 plainFile/cipherFile/.part，一边下载完删掉临时文件另一边就失败，
+     * 表现为切集卡在「缓冲中」。按集号串行化，后到的等前一个取消/结束再开始。
+     */
+    private static final java.util.concurrent.ConcurrentHashMap<String,Object> FILE_LOCKS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static Object fileLock(String vid) {
+        Object lock = FILE_LOCKS.get(vid);
+        if (lock != null) return lock;
+        Object created = new Object();
+        Object existing = FILE_LOCKS.putIfAbsent(vid, created);
+        return existing == null ? created : existing;
+    }
+
     private void prepare(String vid, String definition, java.util.List<String> urls, String spadeA,
+                        boolean encrypted, PreparationCancellation cancellation, Listener l) {
+        synchronized (fileLock(vid)) {
+            if (cancellation.cancelled() || Thread.currentThread().isInterrupted()) return;
+            prepareLocked(vid, definition, urls, spadeA, encrypted, cancellation, l);
+        }
+    }
+
+    private void prepareLocked(String vid, String definition, java.util.List<String> urls, String spadeA,
                         boolean encrypted, PreparationCancellation cancellation, Listener l) {
         File plain = cache.plainFile(vid, definition);
         File cipher = cache.cipherFile(vid, definition);

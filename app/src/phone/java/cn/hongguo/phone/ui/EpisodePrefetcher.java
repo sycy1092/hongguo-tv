@@ -16,15 +16,18 @@ import cn.hongguo.tv.media.TrackPicker;
 final class EpisodePrefetcher {
 
     private static final int AHEAD = 5;
+    /** 每集取流之间隔一下，别一股脑把取流接口打满（限流时会回 200 空包）。 */
+    private static final long GAP_MS = 300;
 
     private final cn.hongguo.tv.api.Api api;
-    private final MediaCache cache;
+    private final cn.hongguo.tv.cache.MediaCache cache;
     private final EpisodePreparer preparer;
 
     private Thread worker;
     private int cap = PhoneTracks.DEFAULT_CAP;
-    private volatile boolean cancelled;
-    private PreparationCancellation cancellation;
+    /** 每次 start/cancel 递增；旧线程用自己记下的 run 对比，过期的直接退出。 */
+    private volatile int generation;
+    private volatile PreparationCancellation cancellation;
 
     EpisodePrefetcher(cn.hongguo.tv.api.Api api, MediaCache cache, EpisodePreparer preparer) {
         this.api = api;
@@ -34,11 +37,13 @@ final class EpisodePrefetcher {
 
     /** 取消正在进行的预缓存（切集、退出、暂停都调用）。 */
     void cancel() {
-        cancelled = true;
+        generation++;
         PreparationCancellation current = cancellation;
+        cancellation = null;
         if (current != null) current.cancel();
-        if (worker != null) worker.interrupt();
+        Thread running = worker;
         worker = null;
+        if (running != null) running.interrupt();
     }
 
     /** vids 是当前集之后的集（按顺序），最多取前 AHEAD 个。 */
@@ -46,31 +51,39 @@ final class EpisodePrefetcher {
         cancel();
         cap = qualityCap > 0 ? qualityCap : PhoneTracks.DEFAULT_CAP;
         if (vids == null || vids.isEmpty()) return;
-        cancelled = false;
-        worker = new Thread(() -> {
+        final int run = generation;
+        Thread thread = new Thread(() -> {
             int started = 0;
             for (String vid : vids) {
-                if (cancelled || started >= AHEAD) return;
-                started++;
+                if (run != generation || Thread.currentThread().isInterrupted()) return;
                 if (vid == null || vid.isEmpty()) continue;
+                if (started >= AHEAD) return;
+                started++;
                 try {
                     TrackPicker.Track track = PhoneTracks.pick(api, vid, cap);
+                    if (run != generation || Thread.currentThread().isInterrupted()) return;
                     if (cache.has(vid, track.definition)) continue;
-                    if (cancelled) return;
                     PreparationCancellation token = new PreparationCancellation();
+                    if (run != generation) { token.cancel(); return; }
                     cancellation = token;
-                    preparer.prepare(vid, track, token, new EpisodePreparer.Listener() {
-                        @Override public void onProgress(String stage, int pct) { }
-                        @Override public void onDone(java.io.File plain) { }
-                        @Override public void onError(String message) { }
-                    }, () -> PhoneTracks.pick(api, vid, cap));
+                    try {
+                        preparer.prepare(vid, track, token, new EpisodePreparer.Listener() {
+                            @Override public void onProgress(String stage, int pct) { }
+                            @Override public void onDone(java.io.File plain) { }
+                            @Override public void onError(String message) { }
+                        }, () -> PhoneTracks.pick(api, vid, cap));
+                    } finally {
+                        if (cancellation == token) cancellation = null;
+                    }
                 } catch (Exception ignored) {
                     // 某一集取不到就跳过，让前台播放继续。
-                } finally {
-                    cancellation = null;
+                }
+                if (run == generation) {
+                    try { Thread.sleep(GAP_MS); } catch (InterruptedException stop) { return; }
                 }
             }
         }, "phone-prefetch");
-        worker.start();
+        worker = thread;
+        thread.start();
     }
 }

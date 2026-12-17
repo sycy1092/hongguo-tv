@@ -185,3 +185,60 @@ versionCode 34、沿用正式签名。
   `PlayerActivity.episodeTrack(...)` 在 HEAD 上已不存在（合并时丢了），`:app:assembleTvDebug` 编不过；
   `SeasonSearchTest.searchStopsAtFourPagesAndFortyUniqueCandidates` 在 HEAD 上也失败（今天的季列表分页
   改动没同步更新测试）。两项都用 `git stash` 在干净 HEAD 上复现过。
+
+# 2026-12-17 手机 0.1.34 / 电视 1.3.17
+
+## 背景
+
+用户反馈：电视版没有预取、切集黑屏；历史/预约卡片剧名一行看不全；历史/预约删不掉；
+上键播放设置里没有倍速。手机端：22-24 点播剧出现 empty response；播完一集跳下一集停在
+缓冲中；多季剧播完一季有时跳到第二季第一集（如《梦回囤物资，突击小队通关末世》第四季末）。
+
+## 改了什么
+
+电视（1.3.17）：
+
+- PlayerActivity 从合并前远端（ece5cca）把 EpisodeLoad 预取加回来：当前集 onPrepared 后
+  `preloadNextEpisode()`；`play()` 保留上一集 player 最后一帧（pause 而非 release），
+  下一集文件就绪再 `startPlayback` 交接。被合并说明里推迟的「EpisodeLoad 预取重构」现在补上了。
+  取流仍走本地 `pickLenient` + 兼容轨道重取。
+- 恢复 `protected TrackPicker.Track episodeTrack(vid, cap)` 钩子（tvDebug 的
+  PrefetchPlayerFixtureActivity 之前因缺这个钩子编不过）。
+- LibraryActivity：卡片标题 `setMaxLines(2)`；header 右侧新增「删除」开关（`library-delete-toggle`），
+  进入删除模式后每张卡片右上角出现 ✕，点卡片/✕ 弹确认后删除。历史走 `HistoryStore.remove`
+  （带墓碑）；追剧走 `library.favorite(..., false, ...)` 取消云端收藏；预约为新增的
+  `cancelReservation`，走 `AccountApi.setReservation(snapshot, id, false)`；预约页提示文案同步改掉。
+- 播放设置（上键）：Android 6+ 仍列「倍速 · X×」；Android 5 盒子列「倍速 · 本机不支持」，
+  点开提示「当前盒子（Android 5）不支持倍速，Android 6 及以上可用」。
+
+手机（0.1.34）：
+
+- V5Session 新增 `forget(context)`；V5Client.videoModel 失败时清掉 prefs 里的 token/ladon/saved_at
+  再重试（原先只清内存 token，ensure() 会从 prefs 读回同一张失效 token），最多 3 次，间隔 500/1000ms。
+- EpisodePrefetcher 用 generation 代替共享 cancelled 标志：旧线程在 start() 后不会再被复活
+  继续跑；每集之间 300ms 间隔。EpisodePreparer 按 vid 串行化（ConcurrentHashMap 锁），
+  预取与前台准备同一集时不再互相删 cipher/staged 文件。
+- 这是对当天 33a58d3（季自动续播先装季列表再找下一季、自动连播失败重试/跳过、取流 30s 超时）
+  与 c689cde/b3b861a（后台暂停、两行标题等）的补充；版本号/CHANGELOG 一并补上。
+
+## 实测
+
+- 手机 RMO-AN00（Android 13）安装 0.1.34：从「我的 · 观看历史」点
+  《梦回囤物资，突击小队通关末世第四季》（看到第 142 集），本集（最后一集）播完后自动进入
+  第五季（选集面板头部显示当前为第 5 季、161 集），未再跳第二季。
+- 同一台手机《与君朝朝赴明月》第 2 集拖动进度条到片尾，自动进入第 3 集（标题栏确认）。
+- 从手机导出的 net.log（05:52–09:56）分析：`multi_video_model/player/v1` 每次都是 200/0，
+  正常走 `multi_video_model/v1`（约 24KB）；09:50 有一次三条旧路由全空后走 v5，
+  v5 日志两次都是 `empty response`（同一设备身份、同一 vid）。v5 重试复用失效 token 的代码问题已修。
+  22-24 点时段无法在当时复现，未做夜间实测。
+- 编译通过：`:app:assembleTvRelease`、`:app:assemblePhoneRelease`。
+- 单测：TV 138 项、手机 163 项，各剩 1 项失败 —— `SeasonSearchTest.searchStopsAtFourPagesAndFortyUniqueCandidates`
+  是 12-09 季列表改动后就存在的失败（HEAD 上同样失败），本轮未动。
+- 电视盒子 192.168.3.54:5555 本轮 adb 连不上（offline），TV 1.3.17 的预取/删除/倍速菜单没有设备实测；
+  预取代码按 ece5cca 的实现移植，删除/倍速菜单只过了编译与 lint。
+
+## 副作用
+
+- 历史删除只删本机记录并写墓碑，手机与云端历史不动，重新观看会重新出现。
+- 追剧/预约删除会真发云端取消请求（用户确认后）。
+- 手机预取由「可能多个线程混跑」改为单轮次；预取速度略降（每集间隔 300ms）。

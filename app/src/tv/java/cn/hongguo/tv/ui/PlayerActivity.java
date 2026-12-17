@@ -130,6 +130,20 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     /** EpisodePreparer writes fixed cache files; serialize preparation without another decoder. */
     private static final Object preparationLock = new Object();
     private PreparationCancellation episodePreparation, seasonPreparation;
+    /** 下一集的预取任务：只下载解密到缓存文件，真正切集时直接接管同一份任务。 */
+    private EpisodeLoad nextEpisodeLoad, activeEpisodeLoad;
+    private static final class EpisodeLoad {
+        final String series, identity, vid;
+        final int episodeIndex, number, cap;
+        final PreparationCancellation cancellation = new PreparationCancellation();
+        File file;
+        String definition = "";
+        int request;
+        EpisodeLoad(String series, String identity, Ep episode, int index, int cap) {
+            this.series=series;this.identity=identity;this.vid=episode.vid;
+            this.number=episode.num;this.episodeIndex=index;this.cap=cap;
+        }
+    }
     private boolean overviewBusy, showSeasonsWhenReady, nextPreparing, switchingSeason;
     private String overviewError = "", nextError = "";
     private SeasonTarget nextTarget;
@@ -445,81 +459,121 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         cancelSeasonWork();
         nextError = "";
         retrySeason = null;
+        EpisodeLoad warm = nextEpisodeLoad;
+        if (!matches(warm, i)) { cancelNextEpisode(); warm = null; }
+        else nextEpisodeLoad = null;
         index = i;
         Ep ep = episodes.get(i);
-        final int request=++loadGeneration;
-        final PreparationCancellation cancellation = new PreparationCancellation();
-        episodePreparation = cancellation;
-        releasePlayer();
-        setStatus("第 " + ep.num + " 集 加载中…");
+        final int request = ++loadGeneration;
+        // 下载/解密期间保留上一集最后一帧，等新文件就绪再交接，避免切集黑屏。
+        // 上面已经按旧集号存过进度，这里把 prepared 置 false，防止后续写错集号。
+        if (player != null && prepared) { try { player.pause(); } catch (IllegalStateException ignored) { } }
+        prepared = false; pendingFile = null;
+        ui.removeCallbacks(ticker); ui.removeCallbacks(hideOverlay);
+        setStatus("第 " + ep.num + " 集 准备中…");
         titleView.setText(seriesTitle + "  第 " + ep.num + " 集");
-        bar.setProgress(0);
-        timeView.setText("");
-
-        final int cap = CAPS[capIndex];
-        new Thread(() -> {
-            // Real app route first: the SDK signer now uses the header-ABI
-            // security call (50331649), which upstream accepts.
-            try {
-                JSONObject j;
-                JSONObject vm;
-                j = api.videoModel(ep.vid);
-                vm = Api.findVideoModel(j, ep.vid);
-                if (vm == null) {
-                    postLoad(request, () -> fail("取流失败"));
-                    return;
-                }
-                TrackPicker.Track t;
-                try {
-                    t = TrackPicker.pickLenient(vm, cap);
-                } catch (TrackPicker.NoDecodableTrackException noTrack) {
-                    // PC-client parity: when the model pins ByteVC2 tracks a TV
-                    // cannot decode, re-request the official compatible
-                    // rendition through the same real-app signed session.
-                    Log.i(TAG, "App 轨道不可解，按 PC 客户端方式重取兼容轨道");
-                    JSONObject compatible = api.compatibleVideoModel(vm, ep.vid);
-                    JSONObject compatibleModel = compatible == null ? null
-                            : Api.findVideoModel(compatible, ep.vid);
-                    if (compatibleModel == null) compatibleModel = compatible;
-                    if (compatibleModel == null) throw noTrack;
-                    t = TrackPicker.pickLenient(compatibleModel, cap);
-                }
-                final TrackPicker.Track selected = t;
-                Log.i(TAG, "第 " + ep.num + " 集 选中 " + selected);
-                if (request != loadGeneration) return;
-                postLoad(request, () -> {
-                    actualDefinition = selected.definition;
-                    updateQualityLabel();
-                });
-                // 缓存键要带清晰度，否则换档会命中旧档的文件
-                String bucket = selected.definition;
-                synchronized (preparationLock) {
-                if (request != loadGeneration || cancellation.cancelled()) return;
-                preparer.prepare(ep.vid, selected, cancellation, new EpisodePreparer.Listener() {
-                            @Override
-                            public void onProgress(String stage, int pct) {
-                                postLoad(request, () -> setStatus("第 " + ep.num + " 集 "
-                                        + stage + (pct > 0 && pct < 100 ? " " + pct + "%" : "")));
-                            }
-
-                            @Override
-                            public void onDone(File plain) {
-                                postLoad(request, () -> startPlayback(plain, ep.num));
-                            }
-
-                            @Override
-                            public void onError(String message) {
-                                postLoad(request, () -> fail(message));
-                            }
-                        }, () -> TrackPicker.pickLenient(Api.findVideoModel(api.videoModel(ep.vid),ep.vid),cap));
-                }
-            } catch (Throwable e) {
-                Log.e(TAG, "取流异常", e);
-                String message = e.getMessage();
-                postLoad(request, () -> fail(message == null || message.isEmpty() ? "取流失败，请稍后重试" : message));
-            }
-        }, "episode-load").start();
+        bar.setProgress(0); timeView.setText("");
+        final EpisodeLoad job = warm != null ? warm : new EpisodeLoad(seriesId, playbackIdentity, ep, i, CAPS[capIndex]);
+        job.request = request; activeEpisodeLoad = job; episodePreparation = job.cancellation;
+        if (job.file != null && job.file.isFile() && job.file.length() > 0) acceptEpisode(job);
+        else if (warm == null || job.file != null) loadEpisode(job);
         checkSeasonTail();
+    }
+
+    private boolean matches(EpisodeLoad job, int selected) {
+        return job != null && !job.cancellation.cancelled() && selected >= 0 && selected < episodes.size()
+                && job.series.equals(seriesId) && job.identity.equals(playbackIdentity)
+                && job.cap == CAPS[capIndex] && job.episodeIndex == selected && job.vid.equals(episodes.get(selected).vid);
+    }
+
+    private boolean ownsEpisode(EpisodeLoad job) {
+        return playbackUiActive() && foreground && samePlaybackAccount()
+                && !job.cancellation.cancelled() && job.series.equals(seriesId) && job.identity.equals(playbackIdentity)
+                && job.cap == CAPS[capIndex] && (nextEpisodeLoad == job || activeEpisodeLoad == job);
+    }
+
+    private void acceptEpisode(EpisodeLoad job) {
+        if (!ownsEpisode(job) || activeEpisodeLoad != job || job.request != loadGeneration || index != job.episodeIndex) return;
+        activeEpisodeLoad = null; episodePreparation = null;
+        actualDefinition = job.definition; updateQualityLabel();
+        startPlayback(job.file, job.number);
+    }
+
+    /** 取流：真实 App 签名通道优先，轨道不可解时按 PC 客户端方式重取兼容轨道。 */
+    protected TrackPicker.Track episodeTrack(String vid, int cap) throws Exception {
+        JSONObject model = Api.findVideoModel(api.videoModel(vid), vid);
+        if (model == null) throw new java.io.IOException("取流失败");
+        try {
+            return TrackPicker.pickLenient(model, cap);
+        } catch (TrackPicker.NoDecodableTrackException noTrack) {
+            Log.i(TAG, "App 轨道不可解，按 PC 客户端方式重取兼容轨道");
+            JSONObject compatible = api.compatibleVideoModel(model, vid);
+            JSONObject fallback = compatible == null ? null : Api.findVideoModel(compatible, vid);
+            if (fallback == null) fallback = compatible;
+            if (fallback == null) throw noTrack;
+            return TrackPicker.pickLenient(fallback, cap);
+        }
+    }
+
+    private void loadEpisode(EpisodeLoad job) {
+        new Thread(() -> {
+            try {
+                job.cancellation.bindWorker();
+                final TrackPicker.Track selected = episodeTrack(job.vid, job.cap);
+                Log.i(TAG, "第 " + job.number + " 集 选中 " + selected);
+                final String[] definition = {selected.definition};
+                job.cancellation.check();
+                synchronized (preparationLock) {
+                    job.cancellation.check();
+                    preparer.prepare(job.vid, selected, job.cancellation, new EpisodePreparer.Listener() {
+                        @Override public void onProgress(String stage, int pct) {
+                            ui.post(() -> {
+                                if (ownsEpisode(job) && activeEpisodeLoad == job && job.request == loadGeneration)
+                                    setStatus("第 " + job.number + " 集 " + stage + (pct > 0 && pct < 100 ? " " + pct + "%" : ""));
+                            });
+                        }
+                        @Override public void onDone(File file) {
+                            ui.post(() -> {
+                                if (!ownsEpisode(job)) return;
+                                job.file = file; job.definition = definition[0];
+                                acceptEpisode(job);
+                            });
+                        }
+                        @Override public void onError(String message) { episodeFailed(job, message); }
+                    }, () -> { TrackPicker.Track fresh = episodeTrack(job.vid, job.cap); definition[0] = fresh.definition; return fresh; });
+                }
+            } catch (Throwable failure) {
+                if (!job.cancellation.cancelled()) {
+                    Log.e(TAG, "取流异常", failure);
+                    String message = failure.getMessage();
+                    episodeFailed(job, message == null || message.isEmpty() ? "取流失败，请稍后重试" : message);
+                }
+            } finally { job.cancellation.finished(); }
+        }, job.request == 0 ? "episode-prefetch" : "episode-load").start();
+    }
+
+    private void episodeFailed(EpisodeLoad job, String message) {
+        ui.post(() -> {
+            if (!ownsEpisode(job)) return;
+            if (nextEpisodeLoad == job) nextEpisodeLoad = null;
+            if (activeEpisodeLoad == job && job.request == loadGeneration) {
+                activeEpisodeLoad = null; episodePreparation = null; fail(message);
+            }
+        });
+    }
+
+    /** 当前集就绪后，后台把下一集取流、下载、解密好，切集时不再等待。 */
+    private void preloadNextEpisode() {
+        if (!foreground || !prepared || activeEpisodeLoad != null || !playbackUiActive() || !samePlaybackAccount()
+                || index + 1 >= episodes.size()) return;
+        if (matches(nextEpisodeLoad, index + 1)) return;
+        cancelNextEpisode();
+        EpisodeLoad job = new EpisodeLoad(seriesId, playbackIdentity, episodes.get(index + 1), index + 1, CAPS[capIndex]);
+        nextEpisodeLoad = job; loadEpisode(job);
+    }
+
+    private void cancelNextEpisode() {
+        if (nextEpisodeLoad != null) { nextEpisodeLoad.cancellation.cancel(); nextEpisodeLoad = null; }
     }
 
     /** Check lifetime and request generation together on the same thread that owns the views. */
@@ -580,6 +634,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                 } else setStatus("已暂停");
                 startTicker();
                 scheduleHideOverlay();
+                preloadNextEpisode();
                 checkSeasonTail();
             });
             player.setOnCompletionListener(mp -> {
@@ -830,6 +885,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     }
 
     private void cancelEpisodePreparation() {
+        activeEpisodeLoad = null;
         if (episodePreparation != null) { episodePreparation.cancel(); episodePreparation = null; }
     }
 
@@ -945,6 +1001,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
 
     private void selectSeason(SeasonRepository.Season season) {
         if (!foreground || !samePlaybackAccount()) return;
+        cancelNextEpisode();
         if (seriesId.equals(season.series.seriesId)) {
             requestedStartPosition = 0;
             play(indexOfEpisode(season.firstEpisode));
@@ -1060,6 +1117,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         if (!currentSeasonWork(ticket) || target.file == null || !target.file.isFile()) return;
         // Save using the old season fields before replacing any progress or favorite ownership.
         flushProgress();
+        cancelNextEpisode();
         ++loadGeneration;
         ++favoriteGeneration;
         if (episodePicker != null) { episodePicker.dismiss(); episodePicker = null; }
@@ -1323,10 +1381,11 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         labels.add("全部季");actions.add(1);
         labels.add("清晰度 · "+(actualDefinition.isEmpty()?CAP_NAMES[capIndex]:actualDefinition));actions.add(2);
         if(SPEED_SUPPORTED){labels.add("倍速 · "+trimSpeed()+"×");actions.add(3);}
+        else {labels.add("倍速 · 本机不支持");actions.add(7);}
         labels.add("画面 · "+MODE_NAMES[aspectMode]);actions.add(4);
         labels.add(autoplay?"关闭自动连播":"开启自动连播");actions.add(5);
         labels.add(favorited?"取消追剧":"加入追剧");actions.add(6);
-        playbackMenu=new android.app.AlertDialog.Builder(this).setTitle("播放设置").setItems(labels.toArray(new String[0]),(d,which)->{switch(actions.get(which)){case 0:showEpisodePicker();break;case 1:showSeasonPicker();break;case 2:showQualityPicker();break;case 3:cycleSpeed();break;case 4:cycleAspect();break;case 5:toggleAutoplay();break;case 6:toggleFavorite();break;}}).setNegativeButton("返回播放",null).show();
+        playbackMenu=new android.app.AlertDialog.Builder(this).setTitle("播放设置").setItems(labels.toArray(new String[0]),(d,which)->{switch(actions.get(which)){case 0:showEpisodePicker();break;case 1:showSeasonPicker();break;case 2:showQualityPicker();break;case 3:cycleSpeed();break;case 4:cycleAspect();break;case 5:toggleAutoplay();break;case 6:toggleFavorite();break;case 7:setStatus("当前盒子（Android 5）不支持倍速，Android 6 及以上可用");showOverlay();break;}}).setNegativeButton("返回播放",null).show();
     }
 
     /** 清晰度选择：直接列出可用档位，不用循环猜。 */
@@ -1470,6 +1529,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
 
     private void togglePause() {
         if (player == null || !prepared) {
+            if (activeEpisodeLoad != null || pendingFile != null) { playbackWanted = !playbackWanted; userPaused = !playbackWanted; }
             showOverlay();
             return;
         }
@@ -1539,6 +1599,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
         surfaceReady = false;
+        cancelNextEpisode();
         cancelSeasonWork();
     }
 
@@ -1604,6 +1665,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     protected void onPause() {
         foreground=false;
         cancelEpisodePreparation();
+        cancelNextEpisode();
         cancelSeasonWork();
         userPaused = true;
         seeking = false;
@@ -1636,6 +1698,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         ui.postDelayed(saveTick, SAVE_INTERVAL_MS);
         if (player != null && prepared) {
             startTicker();
+            preloadNextEpisode();
         } else if (!episodes.isEmpty() && status != null) play(index);
         checkSeasonTail();
         if (!favoriteKnown) loadFavoriteState();
@@ -1645,6 +1708,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     protected void onDestroy() {
         loadGeneration++;
         cancelEpisodePreparation();
+        cancelNextEpisode();
         ++favoriteGeneration;
         cancelSeasonWork();
         foreground = false;
