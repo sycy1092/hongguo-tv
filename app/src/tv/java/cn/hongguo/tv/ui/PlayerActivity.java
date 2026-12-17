@@ -784,6 +784,9 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                 try {
                     int pos = player.getCurrentPosition();
                     int dur = player.getDuration();
+                    // 盒子的 MediaPlayer 在起播/切集瞬间偶尔返回 Integer.MAX_VALUE，
+                    // 直接格式化会显示成「35791:23 / 1:10」。
+                    if (dur > 0) pos = Math.max(0, Math.min(pos, dur));
                     playbackPositionProbe = pos;
                     playbackDurationProbe = dur;
                     if (armAfterSeekAdvance && !userPaused && player.isPlaying()
@@ -793,8 +796,10 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                     }
                     if (dur > 0) {
                         bar.setProgress((int) (pos * 1000L / dur));
-                        timeView.setText(String.format(Locale.US, "%s / %s  %s×",
-                                fmt(pos), fmt(dur), trimSpeed()));
+                        // Android 5 没有倍速能力，别再显示一个并未生效的「0.75×」。
+                        timeView.setText(SPEED_SUPPORTED
+                                ? String.format(Locale.US, "%s / %s  %s×", fmt(pos), fmt(dur), trimSpeed())
+                                : String.format(Locale.US, "%s / %s", fmt(pos), fmt(dur)));
                     }
                 } catch (Throwable ignored) {
                 }

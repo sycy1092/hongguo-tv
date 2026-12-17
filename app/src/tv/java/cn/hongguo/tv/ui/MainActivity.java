@@ -307,7 +307,7 @@ public class MainActivity extends TvActivity {
     }
     private void recent(List<WatchRecord> rows, String owner){
         LinearLayout line=TvUi.row(this);line.setPadding(0,dp(16),0,0);List<View> focus=new ArrayList<>();
-        for(WatchRecord r:rows){String title=r.title.isEmpty()?"继续上次的故事":r.title;TextView button=TvUi.button(this,"继续 · "+title+"  第 "+r.episode+" 集",false,()->resumeFromHome(owner, r.seriesId));button.setTag("recent:"+r.seriesId);button.setSingleLine();button.setEllipsize(android.text.TextUtils.TruncateAt.END);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(44),1);p.setMargins(0,0,dp(12),0);line.addView(button,p);focus.add(button);}
+        for(WatchRecord r:rows){String title=r.title.isEmpty()?"继续上次的故事":r.title;TextView button=TvUi.button(this,"继续 · "+title+"  第 "+r.episode+" 集",false,()->resumeFromHome(owner, r.seriesId));button.setTag("recent:"+r.seriesId);button.setSingleLine(false);button.setMaxLines(2);button.setMinLines(2);button.setEllipsize(android.text.TextUtils.TruncateAt.END);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(0,0,dp(12),0);line.addView(button,p);focus.add(button);}
         content.addView(line);focusRows.add(focus);
         if (firstAction == null) firstAction = focus.get(0);
     }
@@ -424,7 +424,7 @@ public class MainActivity extends TvActivity {
     }
     private View card(Api.Series s,int posterWidth,String section){
         LinearLayout card=TvUi.column(this);card.setId(View.generateViewId());card.setTag("series:"+s.seriesId+":"+section);card.setPadding(dp(6),dp(6),dp(6),dp(10));TvFocus.applyCard(card,this,12);card.setContentDescription(s.title+(s.episodeCount>0?"，"+s.episodeCount+" 集":""));
-        card.addView(TvUi.poster(this,s.cover,posterWidth,posterWidth<=132?posterWidth*12/11:posterWidth*4/3));TextView title=TvUi.heading(this,s.title,16);title.setMaxLines(posterWidth<=132?1:2);title.setMinLines(posterWidth<=132?1:2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(6),dp(8),dp(6),0);card.addView(title);
+        card.addView(TvUi.poster(this,s.cover,posterWidth,posterWidth<=132?posterWidth*12/11:posterWidth*4/3));TextView title=TvUi.heading(this,s.title,16);title.setMaxLines(2);title.setMinLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(6),dp(8),dp(6),0);card.addView(title);
         WatchRecord watched=library.store().find(library.owner(),s.seriesId);String subtitle=watched!=null?"看到第 "+watched.episode+" 集":s.episodeCount>0?s.episodeCount+" 集" :s.category;
         TextView meta=TvUi.text(this,subtitle,11,watched!=null?TvUi.ACCENT:TvUi.DIM);meta.setPadding(dp(6),dp(4),dp(6),0);meta.setSingleLine();meta.setEllipsize(android.text.TextUtils.TruncateAt.END);card.addView(meta);card.setOnClickListener(v->SeriesDialog.show(this,s,library));return card;
     }
