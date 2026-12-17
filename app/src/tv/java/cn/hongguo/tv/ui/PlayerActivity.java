@@ -1427,11 +1427,10 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                 if (event.getRepeatCount() == 0) togglePause();
                 return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                showOverlay();
+                // 调进度只弹右上角小进度，底部控制栏不出现。
                 seekBy(-SEEK_MS);
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                showOverlay();
                 seekBy(SEEK_MS);
                 return true;
             case KeyEvent.KEYCODE_DPAD_UP:
@@ -1734,7 +1733,6 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     private void togglePause() {
         if (player == null || !prepared) {
             if (activeEpisodeLoad != null || pendingFile != null) { playbackWanted = !playbackWanted; userPaused = !playbackWanted; }
-            showOverlay();
             return;
         }
         try {
@@ -1757,9 +1755,6 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             }
         } catch (Throwable e) {
             Log.w(TAG, "暂停切换失败", e);
-        } finally {
-            // 状态切换完成后再计时：暂停保留控制栏，继续播放重新自动收起。
-            showOverlay();
         }
     }
 
