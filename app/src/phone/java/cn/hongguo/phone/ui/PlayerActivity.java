@@ -188,7 +188,28 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     @Override protected void onPause() {
         super.onPause();
         saveProgress();
-        // 切后台/锁屏继续播放：不暂停、不释放，由 PlaybackService 前台服务保活。
+        // 切后台/锁屏时暂停（不在后台偷偷播）；回来由 onResume 接着播。
+        if (player != null && player.isPlaying()) {
+            player.pause();
+            pausedByBackground = true;
+            setPlayPauseIcon(false);
+        }
+        if (prefetcher != null) prefetcher.cancel();
+        setControlsVisible(true);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        // 解锁/切回来：之前是切后台暂停的，就自动接着播；手动暂停的不动。
+        if (pausedByBackground) {
+            pausedByBackground = false;
+            if (player != null && !player.isPlaying()) {
+                player.start();
+                applySpeed(player);
+                setPlayPauseIcon(true);
+                tick();
+            }
+        }
     }
 
     @Override protected void onDestroy() {
@@ -483,6 +504,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
      * 批量详情经常缺官方字段，逐季拉一次才能按 album + season_index 把每一季都认出来。
      */
     /** 自动连播的临时失败处理：先重试本集一次，再不行跳下一集。 */
+    /** 切后台/锁屏时是我们暂停的，回来要自动接着播。 */
+    private boolean pausedByBackground;
     private boolean autoMode;
     private int autoFailCount;
     private static final java.util.concurrent.ExecutorService TRACK_POOL =
