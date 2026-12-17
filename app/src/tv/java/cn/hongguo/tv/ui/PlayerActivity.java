@@ -307,12 +307,15 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         ovlp.gravity = Gravity.BOTTOM;
         bottomBar.addView(overlay, ovlp);
 
+        // 剧名/季数/集数：屏幕左上角，和控制栏一起显示/隐藏。
         titleView = new TextView(this);
         titleView.setTextColor(Color.WHITE);
         titleView.setTextSize(22);
         titleView.setMaxLines(1);
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        overlay.addView(titleView);
+        titleView.setPadding(dp(16), dp(10), dp(16), dp(10));
+        titleView.setBackground(TvFocus.round(this, 10, 0xB30D1523, 0, 0));
+        titleView.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.8f));
 
         // 状态 + 时间 + 清晰度 放同一行，横向排列更紧凑
         LinearLayout infoRow = new LinearLayout(this);
@@ -334,6 +337,20 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         // 遥控器操作栏：上一集 / 播放暂停 / 下一集 用图标，其它用文字；
         // 进度条不可选（纯展示），左右键随时快进/快退，上下键在按钮间选。
         overlay.addView(infoRow);
+
+        // 进度条只是展示，不参与焦点选择（不能像按钮那样被选中）；
+        // 快进/快退直接用遥控器左右键：任何状态下每次 10 秒（见 onKeyDown）。
+        bar = new android.widget.SeekBar(this);
+        bar.setMax(1000);
+        bar.setFocusable(false);
+        bar.setFocusableInTouchMode(false);
+        bar.setClickable(false);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(TvUi.ACCENT));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF304159));
+        bar.setThumbTintList(android.content.res.ColorStateList.valueOf(TvUi.ACCENT));
+        bar.setPadding(dp(12), dp(12), dp(12), dp(12));
+        overlay.addView(bar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
@@ -365,20 +382,6 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         updateFavoriteLabel();
         overlay.addView(actions);
 
-        // 进度条只是展示，不参与焦点选择（不能像按钮那样被选中）；
-        // 快进/快退直接用遥控器左右键：任何状态下每次 10 秒（见 onKeyDown）。
-        bar = new android.widget.SeekBar(this);
-        bar.setMax(1000);
-        bar.setFocusable(false);
-        bar.setFocusableInTouchMode(false);
-        bar.setClickable(false);
-        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(TvUi.ACCENT));
-        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF304159));
-        bar.setThumbTintList(android.content.res.ColorStateList.valueOf(TvUi.ACCENT));
-        bar.setPadding(dp(12), dp(12), dp(12), dp(12));
-        overlay.addView(bar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
         TextView hint=TvUi.text(this,"确定  暂停/播放    左右  快进退    下  控制栏    返回  收起",13,TvUi.DIM);
         hint.setPadding(0,dp(4),0,0);overlay.addView(hint);
         setToolbarFocusable(false);
@@ -394,6 +397,11 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         barLp.gravity = Gravity.BOTTOM;
         root.addView(bottomBar, barLp);
+        FrameLayout.LayoutParams titleLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.gravity = Gravity.TOP | Gravity.START;
+        titleLp.setMargins(dp(48), dp(24), dp(48), 0);
+        root.addView(titleView, titleLp);
 
         setContentView(root);
     }
@@ -429,7 +437,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         prepared = false; pendingFile = null;
         ui.removeCallbacks(ticker); ui.removeCallbacks(hideOverlay);
         setStatus("第 " + ep.num + " 集 准备中…");
-        titleView.setText(seriesTitle + "  第 " + ep.num + " 集");
+        updateTitleText();
         bar.setProgress(0); timeView.setText("");
         final EpisodeLoad job = warm != null ? warm : new EpisodeLoad(seriesId, playbackIdentity, ep, i, CAPS[capIndex]);
         job.request = request; activeEpisodeLoad = job; episodePreparation = job.cancellation;
@@ -886,6 +894,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                     if (!currentSeasonWork(ticket)) return;
                     overviewBusy = false;
                     seasonOverview = result;
+                    updateTitleText();
                     // 选集面板开着时季列表才回来：刷新面板，把季 tab 显示出来。
                     refreshEpisodePicker();
                     prepareNextSeason();
@@ -1061,7 +1070,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         retrySeason = null;
         overviewBusy = false; nextPreparing = false; switchingSeason = false;
         favorited = false; favoriteKnown = false; favoriteBusy = false;
-        titleView.setText(seriesTitle + "  第 " + episodes.get(index).num + " 集");
+        updateTitleText();
         timeView.setText(""); bar.setProgress(0);
         updateQualityLabel(); updateFavoriteLabel();
         setStatus("第 " + target.season.number + " 季准备就绪");
@@ -1131,6 +1140,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         updatePlayPauseIcon(!userPaused);
         setToolbarFocusable(true);
         overlay.animate().alpha(1f).setDuration(150).start();
+        if (titleView != null) titleView.animate().alpha(1f).setDuration(150).start();
         if (pauseView != null) pauseView.requestFocus();
         ui.removeCallbacks(hideOverlay);
         scheduleHideOverlay();
@@ -1142,6 +1152,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         if (getCurrentFocus() != null) getCurrentFocus().clearFocus();
         setToolbarFocusable(false);
         overlay.animate().alpha(0f).setDuration(150).start();
+        if (titleView != null) titleView.animate().alpha(0f).setDuration(150).start();
     }
 
     private void playPrevious() {
@@ -1179,6 +1190,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     private void showOverlay() {
         if (overlay != null) {
             overlay.animate().alpha(1f).setDuration(150).start();
+            if (titleView != null) titleView.animate().alpha(1f).setDuration(150).start();
         }
         scheduleHideOverlay();
     }
@@ -1242,6 +1254,23 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
 
     private void updateSpeedLabel() {
         if (speedView != null) speedView.setText(SPEED_SUPPORTED ? "倍速 " + trimSpeed() + "×" : "倍速 不支持");
+    }
+
+    /** 左上角标题：剧名 + 第 N 季 + 第 N 集（季号优先用官方系列剧列表里的当前季）。 */
+    private void updateTitleText() {
+        if (titleView == null || episodes.isEmpty()) return;
+        String full = seriesTitle == null ? "" : seriesTitle;
+        cn.hongguo.tv.api.SeasonMatcher.Title parsed = cn.hongguo.tv.api.SeasonMatcher.parseTitle(full);
+        String name = parsed.explicit && !parsed.base.isEmpty() ? parsed.base : full;
+        int season = parsed.index;
+        if (seasonOverview != null && seasonOverview.current != null
+                && seriesId.equals(seasonOverview.current.series.seriesId)
+                && seasonOverview.current.number > 0) {
+            season = seasonOverview.current.number;
+        }
+        if (season <= 0) season = 1;
+        int episode = episodes.get(Math.min(index, episodes.size() - 1)).num;
+        titleView.setText(name + "  第" + season + "季  第 " + episode + " 集");
     }
 
     private void updatePlayPauseIcon(boolean playing) {
@@ -1848,6 +1877,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         flushProgress();
         ui.removeCallbacksAndMessages(null);
         if (overlay != null) overlay.animate().cancel();
+        if (titleView != null) titleView.animate().cancel();
         if (playbackMenu != null) playbackMenu.dismiss();
         if (episodePicker != null) episodePicker.dismiss();
         releasePlayer();
