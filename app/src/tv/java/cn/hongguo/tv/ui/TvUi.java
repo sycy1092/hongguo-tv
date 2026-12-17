@@ -27,6 +27,15 @@ final class TvUi {
         t.setBackground(TvFocus.stateBg(c,12,primary?ACCENT:SURFACE,primary?0xFFFBE5BE:0xFF304159,primary?ACCENT:0xFF324259,0xFFFFE8BA));
         t.setOnClickListener(v->action.run());t.setContentDescription(value);return t;
     }
+    /** 纯图标按钮：上一集 / 播放暂停 / 下一集用，和文字按钮同样的焦点样式。 */
+    static ImageView iconButton(Context c,int drawable,String label,Runnable action){
+        ImageView v=new ImageView(c);v.setImageResource(drawable);v.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        v.setPadding(dp(c,14),dp(c,12),dp(c,14),dp(c,12));v.setMinimumWidth(dp(c,64));v.setMinimumHeight(dp(c,48));
+        v.setFocusable(true);v.setFocusableInTouchMode(true);v.setClickable(true);
+        v.setContentDescription(label);
+        v.setBackground(TvFocus.stateBg(c,12,SURFACE,0xFF304159,0xFF324259,0xFFFFE8BA));
+        v.setOnClickListener(x->action.run());return v;
+    }
     static TextView tab(Context c,String value,boolean selected,Runnable action){
         TextView t=button(c,value,false,action);t.setSelected(selected);t.setTextColor(selected?ACCENT:DIM);
         android.graphics.drawable.StateListDrawable bg=new android.graphics.drawable.StateListDrawable();

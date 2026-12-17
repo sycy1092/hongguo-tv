@@ -88,7 +88,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     /** 系列封面（进度上报用，让手机端历史里也有图）。 */
     private String seriesCover = "";
     private android.widget.SeekBar bar;
-    private TextView pauseView, prevView, nextView;
+    private android.widget.ImageView pauseView, prevView, nextView;
     private LinearLayout overlay;
     /** 工具栏上的可聚焦控件：控制栏隐藏时禁用焦点，展开时恢复。 */
     private final java.util.List<View> toolbarButtons = new java.util.ArrayList<>();
@@ -333,19 +333,19 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         timeView.setPadding(dp(16), 0, 0, 0);
         infoRow.addView(timeView);
 
-        // 遥控器操作栏：所有按钮都能获得焦点（焦点框在哪，确定就执行哪个），
-        // 包括上一集 / 播放暂停 / 下一集 / 清晰度 / 倍速 / 选集 / 全部季 / 追剧。
+        // 遥控器操作栏：上一集 / 播放暂停 / 下一集 用图标，其它用文字；
+        // 进度条不可选（纯展示），左右键随时快进/快退，上下键在按钮间选。
         overlay.addView(infoRow);
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.CENTER_VERTICAL);
         actions.setPadding(0, dp(6), 0, dp(6));
-        prevView = TvUi.button(this, "上一集", false, this::playPrevious);
+        prevView = TvUi.iconButton(this, cn.hongguo.tv.R.drawable.ic_skip_previous, "上一集", this::playPrevious);
         addToolbarButton(actions, prevView);
-        pauseView = TvUi.button(this, "暂停", false, this::togglePause);
+        pauseView = TvUi.iconButton(this, cn.hongguo.tv.R.drawable.ic_pause, "暂停", this::togglePause);
         addToolbarButton(actions, pauseView);
-        nextView = TvUi.button(this, "下一集", false, this::playNext);
+        nextView = TvUi.iconButton(this, cn.hongguo.tv.R.drawable.ic_skip_next, "下一集", this::playNext);
         addToolbarButton(actions, nextView);
         qualityView = TvUi.button(this, "清晰度", false, this::showQualityPicker);
         addToolbarButton(actions, qualityView);
@@ -369,26 +369,21 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         updateFavoriteLabel();
         overlay.addView(actions);
 
-        // 进度条：焦点落在上面时，左右键快进/快退；平时只显示进度。
+        // 进度条只是展示，不参与焦点选择（不能像按钮那样被选中）；
+        // 快进/快退直接用遥控器左右键：任何状态下每次 10 秒（见 onKeyDown）。
         bar = new android.widget.SeekBar(this);
         bar.setMax(1000);
+        bar.setFocusable(false);
+        bar.setFocusableInTouchMode(false);
+        bar.setClickable(false);
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(TvUi.ACCENT));
         bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF304159));
         bar.setThumbTintList(android.content.res.ColorStateList.valueOf(TvUi.ACCENT));
-        bar.setBackground(TvFocus.stateBg(this, 8, 0x00000000, 0x33FBE5BE, 0x00000000, TvUi.ACCENT));
         bar.setPadding(dp(12), dp(12), dp(12), dp(12));
-        bar.setOnKeyListener((v, keyCode, event) -> {
-            if (keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
-            if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                seekBy(keyCode == KeyEvent.KEYCODE_DPAD_LEFT ? -SEEK_MS : SEEK_MS);
-            }
-            return true;
-        });
         overlay.addView(bar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        toolbarButtons.add(bar);
 
-        TextView hint=TvUi.text(this,"确定  打开控制栏    返回  收起    进度条上 左右  快进退",13,TvUi.DIM);
+        TextView hint=TvUi.text(this,"确定  控制栏    左右  快进退（控制栏内 选按钮）    返回  收起",13,TvUi.DIM);
         hint.setPadding(0,dp(4),0,0);overlay.addView(hint);
         setToolbarFocusable(false);
 
@@ -776,7 +771,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                                 ? String.format(Locale.US, "%s / %s  %s×", fmt(pos), fmt(dur), trimSpeed())
                                 : String.format(Locale.US, "%s / %s", fmt(pos), fmt(dur)));
                     }
-                    if (pauseView != null) pauseView.setText(player.isPlaying() ? "暂停" : "播放");
+                    if (pauseView != null) updatePlayPauseIcon(!userPaused);
                 } catch (Throwable ignored) {
                 }
                 ui.postDelayed(this, 1000);
@@ -1178,7 +1173,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         return false;
     }
 
-    private void addToolbarButton(LinearLayout row, TextView button) {
+    private void addToolbarButton(LinearLayout row, View button) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, 0, dp(10), 0);
@@ -1306,6 +1301,13 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         if (speedView != null) speedView.setText(SPEED_SUPPORTED ? "倍速 " + trimSpeed() + "×" : "倍速 不支持");
     }
 
+    private void updatePlayPauseIcon(boolean playing) {
+        if (pauseView == null) return;
+        pauseView.setImageResource(playing
+                ? cn.hongguo.tv.R.drawable.ic_pause : cn.hongguo.tv.R.drawable.ic_play);
+        pauseView.setContentDescription(playing ? "暂停" : "播放");
+    }
+
     // ------------------------------------------------------------ 收藏
 
     /**
@@ -1374,7 +1376,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        // 工具栏展开且焦点在按钮上：方向键/确定交给原生焦点导航和按钮自己处理。
+        // 控制栏展开且焦点在按钮上：左右/上下在按钮间移动焦点，确定执行，返回收起。
         if (toolbarFocused()) {
             if (keyCode == KeyEvent.KEYCODE_BACK) {
                 hideToolbar();
@@ -1389,6 +1391,14 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         }
         // 只有播放器处理的操作显示反馈，不因系统或未知按键遮挡画面。
         switch (keyCode) {
+            case KeyEvent.KEYCODE_BACK:
+                // 控制栏还显示着（比如刚按左右键快进过）：返回键只收控制栏；
+                // 已经收起时再按返回才退出播放页。
+                if (overlay != null && overlay.getAlpha() > 0.05f) {
+                    hideToolbar();
+                    return true;
+                }
+                return super.onKeyDown(keyCode, event);
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
