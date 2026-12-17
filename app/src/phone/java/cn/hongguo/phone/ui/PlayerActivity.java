@@ -448,7 +448,9 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         if (episodes.isEmpty()) return;
         int num = episodes.get(Math.min(index, episodes.size() - 1)).num;
         String label = seriesTitle == null ? "" : seriesTitle;
-        if (seasonIndex > 1) label = label + " 第" + seasonIndex + "季";
+        // 标题里已经带季号（如「…第五季」）就别再拼一次，避免出现「第九季 第五季」。
+        int titleSeason = cn.hongguo.tv.api.SeasonMatcher.parseTitle(label).index;
+        if (seasonIndex > 1 && titleSeason != seasonIndex) label = label + " 第" + seasonIndex + "季";
         titleView.setText(label + " ›   第 " + num + " 集");
         if (badgeView != null) {
             badgeView.setText(label.isEmpty() ? "第 " + num + " 集" : label + " · 第 " + num + " 集");
@@ -1042,6 +1044,15 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     skipNextSave = true;
                     seriesId = season.series.seriesId;
                     seasonIndex = season.number;
+                    // 换季后页面上的剧名/封面/简介要跟着换，不然会显示上一季的标题再拼一个季号。
+                    if (season.series.title != null && !season.series.title.isEmpty()) {
+                        seriesTitle = season.series.title;
+                    }
+                    seriesCover = season.series.cover;
+                    seriesIntro = season.series.intro;
+                    seriesHot = season.series.hot;
+                    seriesCategory = season.series.category;
+                    if (season.series.episodeCount > 0) seriesCount = season.series.episodeCount;
                     episodes.clear();
                     episodes.addAll(list);
                     int target = 0;
