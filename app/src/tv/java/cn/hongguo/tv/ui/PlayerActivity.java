@@ -305,7 +305,8 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         ovBg.setColor(0xD00D1523);
         overlay.setBackground(ovBg);
         // 安全边距：电视 overscan 会裁边，信息必须留在 5%（约 48dp）以内。
-        overlay.setPadding(dp(48), dp(20), dp(48), dp(28));
+        // 控制栏高度整体压紧（原来 436px，至少砍掉三分之一）。
+        overlay.setPadding(dp(48), dp(6), dp(48), dp(8));
         FrameLayout.LayoutParams ovlp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -326,7 +327,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         LinearLayout infoRow = new LinearLayout(this);
         infoRow.setOrientation(LinearLayout.HORIZONTAL);
         infoRow.setGravity(Gravity.CENTER_VERTICAL);
-        infoRow.setPadding(0, dp(8), 0, dp(8));
+        infoRow.setPadding(0, dp(2), 0, dp(2));
 
         status = new TextView(this);
         status.setTextColor(0xFFCCCCCC);
@@ -353,14 +354,14 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(TvUi.ACCENT));
         bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF304159));
         bar.setThumbTintList(android.content.res.ColorStateList.valueOf(TvUi.ACCENT));
-        bar.setPadding(dp(12), dp(12), dp(12), dp(12));
+        bar.setPadding(dp(12), 0, dp(12), 0);
         overlay.addView(bar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(32)));
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.CENTER_VERTICAL);
-        actions.setPadding(0, dp(6), 0, dp(6));
+        actions.setPadding(0, dp(2), 0, dp(2));
         prevView = TvUi.iconButton(this, cn.hongguo.tv.R.drawable.ic_skip_previous, "上一集", this::playPrevious);
         addToolbarButton(actions, prevView);
         pauseView = TvUi.iconButton(this, cn.hongguo.tv.R.drawable.ic_pause, "暂停", this::togglePause);
@@ -388,7 +389,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         overlay.addView(actions);
 
         TextView hint=TvUi.text(this,"确定  暂停/播放    左右  快进退    下  控制栏    返回  收起",13,TvUi.DIM);
-        hint.setPadding(0,dp(4),0,0);overlay.addView(hint);
+        hint.setPadding(0,dp(2),0,0);overlay.addView(hint);
         setToolbarFocusable(false);
 
         // bottomBar 自己必须贴底。

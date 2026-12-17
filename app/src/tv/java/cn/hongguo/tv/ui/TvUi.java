@@ -30,7 +30,7 @@ final class TvUi {
     /** 纯图标按钮：上一集 / 播放暂停 / 下一集用，和文字按钮同样的焦点样式。 */
     static ImageView iconButton(Context c,int drawable,String label,Runnable action){
         ImageView v=new ImageView(c);v.setImageResource(drawable);v.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        v.setPadding(dp(c,14),dp(c,12),dp(c,14),dp(c,12));v.setMinimumWidth(dp(c,64));v.setMinimumHeight(dp(c,48));
+        v.setPadding(dp(c,14),dp(c,8),dp(c,14),dp(c,8));v.setMinimumWidth(dp(c,64));v.setMinimumHeight(dp(c,44));
         v.setFocusable(true);v.setFocusableInTouchMode(true);v.setClickable(true);
         v.setContentDescription(label);
         v.setBackground(TvFocus.stateBg(c,12,SURFACE,0xFF304159,0xFF324259,0xFFFFE8BA));
