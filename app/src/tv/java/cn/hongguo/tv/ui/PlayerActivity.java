@@ -89,6 +89,11 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     private String seriesCover = "";
     private android.widget.SeekBar bar;
     private android.widget.ImageView pauseView, prevView, nextView;
+    /** 右上角小进度：左右键调进度时显示，暂停时带暂停图标并常驻。 */
+    private LinearLayout seekHud;
+    private android.widget.SeekBar seekHudBar;
+    private TextView seekHudTime;
+    private android.widget.ImageView seekHudPause;
     private LinearLayout overlay;
     /** 工具栏上的可聚焦控件：控制栏隐藏时禁用焦点，展开时恢复。 */
     private final java.util.List<View> toolbarButtons = new java.util.ArrayList<>();
@@ -403,6 +408,37 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         titleLp.setMargins(dp(48), dp(24), dp(48), 0);
         root.addView(titleView, titleLp);
 
+        // 右上角小进度：左右键快进/快退时显示「小进度条 + 时间」；
+        // 暂停时再加上暂停/播放图标并常驻，播放时隐藏。
+        seekHud = new LinearLayout(this);
+        seekHud.setOrientation(LinearLayout.HORIZONTAL);
+        seekHud.setGravity(Gravity.CENTER_VERTICAL);
+        seekHud.setPadding(dp(14), dp(8), dp(14), dp(8));
+        seekHud.setBackground(TvFocus.round(this, 10, 0xB30D1523, 0, 0));
+        seekHudBar = new android.widget.SeekBar(this);
+        seekHudBar.setMax(1000);
+        seekHudBar.setFocusable(false);
+        seekHudBar.setFocusableInTouchMode(false);
+        seekHudBar.setClickable(false);
+        seekHudBar.setProgressTintList(android.content.res.ColorStateList.valueOf(TvUi.ACCENT));
+        seekHudBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF304159));
+        seekHudBar.setThumbTintList(android.content.res.ColorStateList.valueOf(TvUi.ACCENT));
+        seekHudBar.setPadding(dp(6), dp(6), dp(6), dp(6));
+        seekHud.addView(seekHudBar, new LinearLayout.LayoutParams(dp(190), ViewGroup.LayoutParams.WRAP_CONTENT));
+        seekHudTime = TvUi.text(this, "0:00 / 0:00", 14, TvUi.TEXT);
+        seekHudTime.setPadding(dp(12), 0, 0, 0);
+        seekHud.addView(seekHudTime);
+        seekHudPause = new android.widget.ImageView(this);
+        seekHudPause.setImageResource(cn.hongguo.tv.R.drawable.ic_play);
+        seekHudPause.setPadding(dp(12), 0, 0, 0);
+        seekHud.addView(seekHudPause, new LinearLayout.LayoutParams(dp(26), dp(26)));
+        seekHud.setVisibility(View.GONE);
+        FrameLayout.LayoutParams hudLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hudLp.gravity = Gravity.TOP | Gravity.END;
+        hudLp.setMargins(0, dp(24), dp(48), 0);
+        root.addView(seekHud, hudLp);
+
         setContentView(root);
     }
 
@@ -438,6 +474,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         ui.removeCallbacks(ticker); ui.removeCallbacks(hideOverlay);
         setStatus("第 " + ep.num + " 集 准备中…");
         updateTitleText();
+        hideSeekHudNow();
         bar.setProgress(0); timeView.setText("");
         final EpisodeLoad job = warm != null ? warm : new EpisodeLoad(seriesId, playbackIdentity, ep, i, CAPS[capIndex]);
         job.request = request; activeEpisodeLoad = job; episodePreparation = job.cancellation;
@@ -605,7 +642,11 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                     if (!userPaused) {
                         seasonPlayback.armCompletion();
                         if (foreground) pb.start();
-                    } else setStatus("已暂停");
+                        hideSeekHudNow();
+                    } else {
+                        setStatus("已暂停");
+                        showSeekHud(true);
+                    }
                     startTicker();
                     scheduleHideOverlay();
                     preloadNextEpisode();
@@ -780,6 +821,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                                 : String.format(Locale.US, "%s / %s", fmt(pos), fmt(dur)));
                     }
                     if (pauseView != null) updatePlayPauseIcon(!userPaused);
+                    if (seekHud != null && seekHud.getVisibility() == View.VISIBLE) updateSeekHud(-1);
                 } catch (Throwable ignored) {
                 }
                 ui.postDelayed(this, 1000);
@@ -1702,6 +1744,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                 userPaused = true;
                 player.pause();
                 setStatus("已暂停");
+                showSeekHud(true);
                 flushProgress();
             } else {
                 playbackWanted = true;
@@ -1709,6 +1752,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                 player.start();
                 seasonPlayback.armCompletion();
                 setStatus("播放中");
+                hideSeekHudNow();
                 checkSeasonTail();
             }
         } catch (Throwable e) {
@@ -1717,6 +1761,39 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             // 状态切换完成后再计时：暂停保留控制栏，继续播放重新自动收起。
             showOverlay();
         }
+    }
+
+    private final Runnable hideSeekHud = () -> {
+        if (seekHud == null || userPaused) return; // 暂停时右上角小进度常驻
+        seekHud.setVisibility(View.GONE);
+    };
+
+    /** 显示右上角小进度：paused=true 时带暂停/播放图标并一直留着，播放中 2.5 秒后自动消失。 */
+    private void showSeekHud(boolean paused) {
+        if (seekHud == null) return;
+        seekHudPause.setVisibility(paused ? View.VISIBLE : View.GONE);
+        seekHudPause.setImageResource(paused
+                ? cn.hongguo.tv.R.drawable.ic_play : cn.hongguo.tv.R.drawable.ic_pause);
+        updateSeekHud(-1);
+        seekHud.setVisibility(View.VISIBLE);
+        ui.removeCallbacks(hideSeekHud);
+        if (!paused) ui.postDelayed(hideSeekHud, 2500);
+    }
+
+    private void hideSeekHudNow() {
+        ui.removeCallbacks(hideSeekHud);
+        if (seekHud != null) seekHud.setVisibility(View.GONE);
+    }
+
+    private void updateSeekHud(int at) {
+        if (seekHud == null || player == null || !prepared) return;
+        try {
+            int dur = Math.max(0, player.getDuration());
+            int pos = at >= 0 ? at : player.getCurrentPosition();
+            if (dur > 0) pos = Math.max(0, Math.min(pos, dur));
+            if (dur > 0) seekHudBar.setProgress((int) (pos * 1000L / dur));
+            seekHudTime.setText(fmt(pos) + " / " + fmt(dur));
+        } catch (Throwable ignored) { }
     }
 
     private void seekBy(int deltaMs) {
@@ -1736,6 +1813,8 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             // 出现「1:22 / 1:29  1:24 / 1:29」这种重复显示。
             timeView.setText(String.format(Locale.US, "%s / %s  %s×",
                     fmt(target), fmt(dur), trimSpeed()));
+            showSeekHud(userPaused);
+            updateSeekHud(target);
         } catch (Throwable e) {
             Log.w(TAG, "seek 失败", e);
         }
