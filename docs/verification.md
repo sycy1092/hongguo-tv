@@ -413,3 +413,17 @@ HiTV-M1 实机（1.3.17）：观看历史去掉「上一页 / 下一页」，摘
 - 确定键暂停：右上角「1:56 / 2:03 ▶」常驻，底部控制栏不出现（改前 togglePause 的 finally 里会 showOverlay）；
   再按确定继续 → 浮层隐藏、状态「播放中」，底部控制栏同样不出现。
 - 下键打开控制栏、控制栏里暂停按钮、返回键收起等逻辑未变。
+
+## 2026-12-17 下午3 选集面板不闪
+
+- 现象：点「选集」列表先出现再消失再出现；在选集面板里点其他季 tab 也会「关闭了列表然后再显示」。
+- 原因：季信息（SeasonCell.overview）是异步读的，到了以后 refreshEpisodePicker() 会 dismiss 再
+  showEpisodePicker(true)；后来改成 AlertDialog.setView() 替换整块内容，仍然会闪。
+- 修复：showEpisodePicker 只搭一次面板骨架（buildPickerViews），标题、季 tab、集数格各自原地更新
+  （updatePickerHeader / populatePickerChips / populatePickerGrid）；季列表晚到和切换预览季都只走
+  refreshEpisodePicker() 原地刷新，不 dismiss、不 setView。
+- 实测（梦回囤物资…第五季，第 12 集）：
+  - 打开选集：面板出现后 0.25s 截图仍在（同一弹窗），季 tab 填进来后面板不关闭；
+  - 选第 8 季：0.25s 截图仍是旧内容（没关闭），1.2s 后标题变「选集 · 第 8 季 · 共 218 集」、季 tab 选中第 8 季、
+    集数格换成第 8 季第 1 集并聚焦；整个过程 mCurrentFocus 一直是弹窗窗口；
+  - 点第 8 季第 1 集：弹窗关闭并切到第 8 季第 1 集播放（日志 画面 1920x1080 / 播放中）。

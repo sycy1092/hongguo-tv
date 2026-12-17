@@ -1124,6 +1124,13 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     // ------------------------------------------------------------ Control visibility
 
     /** 控制栏 5 秒没有操作就自动收起（暂停时也一样）。 */
+    private LinearLayout pickerPanel;
+    private TextView pickerTitle, pickerCurrent;
+    private LinearLayout pickerChips, pickerGrid;
+    private android.widget.HorizontalScrollView pickerSeasonBar;
+    private android.widget.ScrollView pickerScroller;
+    private TextView pickerFocusTarget;
+
     private static final long OVERLAY_HIDE_MS = 5000;
 
     private final Runnable hideOverlay = () -> {
@@ -1552,62 +1559,125 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         if (!playbackUiActive() || episodePicker != null && episodePicker.isShowing()) return;
         if (!keepPreview) { pickerSeason = null; pickerEpisodes = null; }
         showOverlay();
-        // 季列表还没拿到或不是当前剧的：顺手拉一次，拿到后会刷新面板，把季 tab 显示出来。
+        // 季列表还没拿到或不是当前剧的：顺手拉一次；拿到后只把季 tab 填进已打开的面板。
         if (seasonOverview == null || !seriesId.equals(seasonOverview.seriesId)) loadSeasonOverview();
-        final boolean previewing = pickerSeason != null && pickerEpisodes != null
-                && !pickerSeason.series.seriesId.equals(seriesId);
-        final List<Ep> view = previewing ? pickerEpisodes : episodes;
-        final int columns = 12;
-        final int gap = TvUi.dp(this, 8);
-        LinearLayout panel = TvUi.column(this);
-        panel.setBackground(TvFocus.round(this, 16, TvUi.SURFACE, 0xFF2E3E55, 1));
-        panel.setPadding(TvUi.dp(this, 20), TvUi.dp(this, 16), TvUi.dp(this, 20), TvUi.dp(this, 16));
+        buildPickerViews();
+        episodePicker = new android.app.AlertDialog.Builder(this).setView(pickerPanel).create();
+        episodePicker.setOnDismissListener(d -> {
+            if (episodePicker == d) {
+                episodePicker = null;
+                pickerPanel = null; pickerTitle = null; pickerCurrent = null;
+                pickerChips = null; pickerSeasonBar = null; pickerGrid = null;
+                pickerScroller = null; pickerFocusTarget = null;
+            }
+        });
+        episodePicker.show();
+        applyPickerWindow();
+        focusPickerTarget();
+    }
+
+    /**
+     * 季列表晚到 / 切了查看的季：原地更新标题、季 tab、集数格。
+     *
+     * <p>不要 dismiss 再重新 show，也不要 setView 换整块内容——用户会看到列表「闪一下」。</p>
+     */
+    private void refreshEpisodePicker() {
+        if (episodePicker == null || !episodePicker.isShowing() || pickerPanel == null) return;
+        updatePickerHeader();
+        populatePickerChips();
+        populatePickerGrid();
+        focusPickerTarget();
+    }
+
+    /** 搭好选集面板的骨架；集数格和季 tab 之后原地重填。 */
+    private void buildPickerViews() {
+        pickerPanel = TvUi.column(this);
+        pickerPanel.setBackground(TvFocus.round(this, 16, TvUi.SURFACE, 0xFF2E3E55, 1));
+        pickerPanel.setPadding(TvUi.dp(this, 20), TvUi.dp(this, 16), TvUi.dp(this, 20), TvUi.dp(this, 16));
         LinearLayout head = TvUi.row(this);
-        TextView title = TvUi.heading(this, previewing
-                ? "选集 · 第 " + pickerSeason.number + " 季 · 共 " + view.size() + " 集"
-                : "选集 · 共 " + episodes.size() + " 集", 20);
-        head.addView(title, new LinearLayout.LayoutParams(0, TvUi.dp(this, 40), 1));
-        TextView current = TvUi.text(this, previewing
-                ? "第 " + pickerSeason.number + " 季" : "正在看第 " + episodes.get(index).num + " 集", 14, TvUi.DIM);
-        current.setPadding(0, 0, TvUi.dp(this, 16), 0);
-        head.addView(current);
+        pickerTitle = TvUi.heading(this, "", 20);
+        head.addView(pickerTitle, new LinearLayout.LayoutParams(0, TvUi.dp(this, 40), 1));
+        pickerCurrent = TvUi.text(this, "", 14, TvUi.DIM);
+        pickerCurrent.setPadding(0, 0, TvUi.dp(this, 16), 0);
+        head.addView(pickerCurrent);
         head.addView(TvUi.button(this, "返回播放", false, () -> { if (episodePicker != null) episodePicker.dismiss(); }),
                 new LinearLayout.LayoutParams(TvUi.dp(this, 132), TvUi.dp(this, 40)));
-        panel.addView(head);
+        pickerPanel.addView(head);
 
-        // 季 tab：点一下只切换下面显示的剧集，不播放；点具体集数才切到那一季播放。
-        if (seasonOverview != null && seasonOverview.items.size() > 1) {
-            android.widget.HorizontalScrollView seasonBar = new android.widget.HorizontalScrollView(this);
-            seasonBar.setHorizontalScrollBarEnabled(false);
-            seasonBar.setFillViewport(false);
-            LinearLayout chips = TvUi.row(this);
-            chips.setPadding(0, TvUi.dp(this, 10), 0, 0);
-            for (final SeasonRepository.Season season : seasonOverview.items) {
-                boolean active = pickerSeason != null
-                        ? pickerSeason.series.seriesId.equals(season.series.seriesId)
-                        : season.series.seriesId.equals(seriesId);
-                TextView chip = TvUi.tab(this, "第" + season.number + "季", active, () -> choosePickerSeason(season));
-                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, TvUi.dp(this, 40));
-                cp.setMargins(0, 0, TvUi.dp(this, 8), 0);
-                chips.addView(chip, cp);
-            }
-            seasonBar.addView(chips);
-            panel.addView(seasonBar, new LinearLayout.LayoutParams(-1, -2));
+        pickerSeasonBar = new android.widget.HorizontalScrollView(this);
+        pickerSeasonBar.setHorizontalScrollBarEnabled(false);
+        pickerSeasonBar.setFillViewport(false);
+        pickerChips = TvUi.row(this);
+        pickerChips.setPadding(0, TvUi.dp(this, 10), 0, 0);
+        pickerSeasonBar.addView(pickerChips);
+        pickerSeasonBar.setVisibility(View.GONE);
+        pickerPanel.addView(pickerSeasonBar, new LinearLayout.LayoutParams(-1, -2));
+
+        pickerScroller = new android.widget.ScrollView(this);
+        pickerScroller.setFocusable(false);
+        pickerScroller.setClipToPadding(false);
+        pickerGrid = TvUi.column(this);
+        pickerGrid.setPadding(0, TvUi.dp(this, 12), 0, 0);
+        pickerScroller.addView(pickerGrid, new android.widget.ScrollView.LayoutParams(-1, -2));
+        pickerPanel.addView(pickerScroller, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        updatePickerHeader();
+        populatePickerChips();
+        populatePickerGrid();
+    }
+
+    private boolean pickerPreviewing() {
+        return pickerSeason != null && pickerEpisodes != null
+                && !pickerSeason.series.seriesId.equals(seriesId);
+    }
+
+    private void updatePickerHeader() {
+        if (pickerTitle == null || pickerCurrent == null) return;
+        boolean previewing = pickerPreviewing();
+        pickerTitle.setText(previewing
+                ? "选集 · 第 " + pickerSeason.number + " 季 · 共 " + pickerEpisodes.size() + " 集"
+                : "选集 · 共 " + episodes.size() + " 集");
+        pickerCurrent.setText(previewing
+                ? "第 " + pickerSeason.number + " 季"
+                : "正在看第 " + episodes.get(Math.min(index, episodes.size() - 1)).num + " 集");
+    }
+
+    /** 季 tab：点一下只切换下面显示的剧集，不播放；点具体集数才切到那一季播放。 */
+    private void populatePickerChips() {
+        if (pickerChips == null || pickerSeasonBar == null) return;
+        pickerChips.removeAllViews();
+        if (seasonOverview == null || seasonOverview.items.size() <= 1) {
+            pickerSeasonBar.setVisibility(View.GONE);
+            return;
         }
+        for (final SeasonRepository.Season season : seasonOverview.items) {
+            boolean active = pickerSeason != null
+                    ? pickerSeason.series.seriesId.equals(season.series.seriesId)
+                    : season.series.seriesId.equals(seriesId);
+            TextView chip = TvUi.tab(this, "第" + season.number + "季", active, () -> choosePickerSeason(season));
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, TvUi.dp(this, 40));
+            cp.setMargins(0, 0, TvUi.dp(this, 8), 0);
+            pickerChips.addView(chip, cp);
+        }
+        pickerSeasonBar.setVisibility(View.VISIBLE);
+    }
 
-        android.widget.ScrollView scroller = new android.widget.ScrollView(this);
-        scroller.setFocusable(false);
-        scroller.setClipToPadding(false);
-        LinearLayout grid = TvUi.column(this);
-        grid.setPadding(0, TvUi.dp(this, 12), 0, 0);
+    /** 集数格：按当前查看的季（或预览的另一季）原地重填。 */
+    private void populatePickerGrid() {
+        if (pickerGrid == null) return;
+        final boolean previewing = pickerPreviewing();
+        final List<Ep> view = previewing ? pickerEpisodes : episodes;
+        pickerGrid.removeAllViews();
+        final int columns = 12;
+        final int gap = TvUi.dp(this, 8);
         LinearLayout row = null;
         final TextView[] currentCell = new TextView[1];
         for (int i = 0; i < view.size(); i++) {
             if (i % columns == 0) {
                 row = TvUi.row(this);
                 row.setPadding(0, 0, 0, gap);
-                grid.addView(row, new LinearLayout.LayoutParams(-1, -2));
+                pickerGrid.addView(row, new LinearLayout.LayoutParams(-1, -2));
             }
             final int position = i;
             boolean active = !previewing && i == index;
@@ -1636,12 +1706,15 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             if (i % columns != 0) lp.leftMargin = gap;
             row.addView(cell, lp);
         }
-        scroller.addView(grid, new android.widget.ScrollView.LayoutParams(-1, -2));
-        panel.addView(scroller, new LinearLayout.LayoutParams(-1, 0, 1));
+        if (previewing && pickerGrid.getChildCount() > 0) {
+            pickerFocusTarget = (TextView) ((LinearLayout) pickerGrid.getChildAt(0)).getChildAt(0);
+        } else {
+            pickerFocusTarget = currentCell[0];
+        }
+    }
 
-        episodePicker = new android.app.AlertDialog.Builder(this).setView(panel).create();
-        episodePicker.setOnDismissListener(d -> { if (episodePicker == d) episodePicker = null; });
-        episodePicker.show();
+    private void applyPickerWindow() {
+        if (episodePicker == null) return;
         android.view.Window window = episodePicker.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
@@ -1653,22 +1726,16 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             params.height = Math.round(getResources().getDisplayMetrics().heightPixels * 0.76f);
             window.setAttributes(params);
         }
-        final TextView target = previewing && grid.getChildCount() > 0
-                ? (TextView) ((LinearLayout) grid.getChildAt(0)).getChildAt(0) : currentCell[0];
-        if (target != null) {
-            scroller.post(() -> {
-                target.requestFocus();
-                scroller.scrollTo(0, Math.max(0, target.getTop() - TvUi.dp(this, 80)));
-            });
-        }
     }
 
-    private void refreshEpisodePicker() {
-        if (episodePicker != null && episodePicker.isShowing()) {
-            episodePicker.dismiss();
-            episodePicker = null;
-            showEpisodePicker(true);
-        }
+    private void focusPickerTarget() {
+        final TextView target = pickerFocusTarget;
+        final android.widget.ScrollView scroller = pickerScroller;
+        if (target == null || scroller == null) return;
+        scroller.post(() -> {
+            target.requestFocus();
+            scroller.scrollTo(0, Math.max(0, target.getTop() - TvUi.dp(this, 80)));
+        });
     }
 
     /** 选集面板里点季 tab：只切换下面显示的剧集，不播放。 */
