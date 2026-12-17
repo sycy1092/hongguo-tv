@@ -422,6 +422,13 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         EpisodeLoad warm = nextEpisodeLoad;
         if (!matches(warm, i)) { cancelNextEpisode(); warm = null; }
         else nextEpisodeLoad = null;
+        if (i != index) {
+            // 换集一律从头播：不把上一集的续播位置带过来。
+            requestedStartPosition = 0;
+            // 换集把焦点从控制栏收回：左右键恢复快进/快退，按确定可重新展开控制栏。
+            if (getCurrentFocus() != null) getCurrentFocus().clearFocus();
+            setToolbarFocusable(false);
+        }
         index = i;
         Ep ep = episodes.get(i);
         final int request = ++loadGeneration;
@@ -608,6 +615,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                     flushProgress();
                     if (!foreground || switchingSeason) return;
                     if (autoplay && index + 1 < episodes.size()) {
+                        requestedStartPosition = 0;
                         play(index + 1);
                     } else if (autoplay) {
                         seasonPlayback.completed();
@@ -1221,10 +1229,15 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         }
     }
 
-    /** 显示叠加层并重置隐藏计时。 */
+    /**
+     * 显示叠加层并重置隐藏计时。
+     *
+     * <p>这里不改按钮的 focusable：正常播放时按左右键要能快进/快退，如果顺手把按钮
+     * 变成可聚焦，按键抬起后焦点会落到某个按钮上，之后的左右键就变成移动焦点了。
+     * 让按钮可聚焦是「确定」键触发的 {@link #showToolbar()} 的事。
+     */
     private void showOverlay() {
         if (overlay != null) {
-            setToolbarFocusable(true);
             overlay.animate().alpha(1f).setDuration(150).start();
         }
         scheduleHideOverlay();
