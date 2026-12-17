@@ -29,6 +29,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -475,6 +476,11 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
      * 季列表：官方仓库 → 逐季拉单剧详情补全 → 标题兜底，取到季数最多的那一份。
      * 批量详情经常缺官方字段，逐季拉一次才能按 album + season_index 把每一季都认出来。
      */
+    /** 自动连播的临时失败处理：先重试本集一次，再不行跳下一集。 */
+    private boolean autoMode;
+    private int autoFailCount;
+    private static final java.util.concurrent.ExecutorService TRACK_POOL =
+            java.util.concurrent.Executors.newCachedThreadPool();
     private static final java.util.Map<String, List<SeasonRepository.Season>> seasonMemory =
             new java.util.concurrent.ConcurrentHashMap<>();
     /** 选集面板里正在查看的那一季（可能不是正在播放的季）。 */
@@ -1324,6 +1330,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         if (prefetcher != null) prefetcher.cancel();
         final boolean auto = automaticAdvance;
         automaticAdvance = false;
+        autoMode = auto;
+        if (!auto) autoFailCount = 0;
         startFresh = auto;
 
         final Episode episode = episodes.get(position);
@@ -1340,7 +1348,19 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             try {
                 TrackPicker.Track track;
                 try {
-                    track = PhoneTracks.pick(api, episode.vid, qualityCap);
+                    java.util.concurrent.Future<TrackPicker.Track> future = TRACK_POOL.submit(
+                            () -> PhoneTracks.pick(api, episode.vid, qualityCap));
+                    try {
+                        track = future.get(30, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (java.util.concurrent.TimeoutException timeout) {
+                        future.cancel(true);
+                        throw new IOException("取流超时");
+                    } catch (java.util.concurrent.ExecutionException failed) {
+                        Throwable cause = failed.getCause();
+                        if (cause instanceof PhoneTracks.Unavailable) throw (PhoneTracks.Unavailable) cause;
+                        throw new IOException(cause == null || cause.getMessage() == null
+                                ? "取流失败" : cause.getMessage());
+                    }
                 } catch (PhoneTracks.Unavailable unavailable) {
                     // 自动连播时遇到没有可解码清晰度的集，跳过它继续往下播，别停在这里。
                     if (auto && index + 1 < episodes.size()) {
@@ -1597,18 +1617,22 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             final List<SeasonRepository.Season> value = found;
             ui.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                SeasonRepository.Season next = null;
-                if (value != null) {
-                    for (SeasonRepository.Season season : value) {
-                        if (season.number > currentSeasonNumber() && !season.series.seriesId.equals(seriesId)) {
-                            next = season;
-                            break;
-                        }
-                    }
-                }
+                // 先把新查到的季列表装上，再算「当前是第几季」——否则查不到当前季时
+                // currentSeasonNumber() 会退回 1，下一页就永远跳到第二季第一集。
                 if (value != null && value.size() > 1) {
                     seasons = value;
                     seasonsLoaded = true;
+                    seasonIndex = Math.max(1, seasonIndexOf(seriesId));
+                }
+                int currentNumber = seasonIndexOf(seriesId);
+                if (currentNumber <= 0) currentNumber = Math.max(1, seasonIndex);
+                SeasonRepository.Season next = null;
+                if (value != null) {
+                    for (SeasonRepository.Season season : value) {
+                        if (season.number <= currentNumber) continue;
+                        if (season.series.seriesId.equals(seriesId)) continue;
+                        if (next == null || season.number < next.number) next = season;
+                    }
                 }
                 if (next == null) {
                     statusView.setText("已是最后一集");
@@ -1744,7 +1768,35 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         }
     }
 
+
     private void fail(int request, String message) {
+        if (request != loadGeneration) return;
+        if (autoMode) {
+            if (autoFailCount == 0) {
+                autoFailCount = 1;
+                statusView.setVisibility(View.VISIBLE);
+                statusView.setText("网络不稳定，正在重试…");
+                ui.postDelayed(() -> {
+                    if (request == loadGeneration && !isFinishing()) {
+                        automaticAdvance = true;
+                        play(index);
+                    }
+                }, 1200);
+                return;
+            }
+            autoFailCount = 0;
+            if (index + 1 < episodes.size()) {
+                statusView.setVisibility(View.VISIBLE);
+                statusView.setText("这一集暂时取不到，跳到下一集…");
+                ui.postDelayed(() -> {
+                    if (request == loadGeneration && !isFinishing()) {
+                        automaticAdvance = true;
+                        play(index + 1);
+                    }
+                }, 1200);
+                return;
+            }
+        }
         post(request, () -> {
             statusView.setVisibility(View.VISIBLE);
             statusView.setText(message);

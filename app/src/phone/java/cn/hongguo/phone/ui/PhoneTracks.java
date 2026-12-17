@@ -33,6 +33,27 @@ final class PhoneTracks {
 
     /** 按清晰度上限取一档可解码轨道（竖版片源按短边算清晰度）。 */
     static TrackPicker.Track pick(Api api, String vid, int cap) throws IOException {
+        // 22-24 点上游常返回「200 空包」：退避重试几次再判失败，别让自动连播直接卡住。
+        IOException last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                return pickOnce(api, vid, cap);
+            } catch (Unavailable unavailable) {
+                throw unavailable;
+            } catch (IOException error) {
+                last = error;
+                if (attempt < 2) {
+                    try { Thread.sleep(800L * (attempt + 1)); } catch (InterruptedException stop) {
+                        Thread.currentThread().interrupt();
+                        throw error;
+                    }
+                }
+            }
+        }
+        throw last == null ? new IOException("取流失败") : last;
+    }
+
+    private static TrackPicker.Track pickOnce(Api api, String vid, int cap) throws IOException {
         List<TrackPicker.Track> tracks = list(api, vid);
         for (TrackPicker.Track track : tracks) {
             if (shortSide(track) <= cap && track.decodable()) return track;
@@ -47,6 +68,7 @@ final class PhoneTracks {
         }
         throw new Unavailable();
     }
+
 
     private static boolean hasUrl(TrackPicker.Track track) {
         return (track.mainUrl != null && !track.mainUrl.isEmpty())
