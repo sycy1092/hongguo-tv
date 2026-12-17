@@ -378,3 +378,20 @@ HiTV-M1 实机（1.3.17）：观看历史去掉「上一页 / 下一页」，摘
 - 验证限制：本轮盒子取流一直是「上游返回空响应 / v5 素材不可用」，无法进入播放状态，所以浮层没能在
   真机上看到实际效果（已编译、安装，代码路径：togglePause/onPrepared → showSeekHud，seekBy →
   showSeekHud+updateSeekHud，ticker 每秒刷新）；等 TV 重新扫码登录恢复取流后再在盒子上确认。
+
+## 2026-12-17 下午 取流失败根因（设备身份）/ 右上角浮层实测
+
+- 根因：今天 12:15 之后为了让 32 位盒子走 V5，V5Client 调用了 DeviceRegistration.ensure，在盒子上注册了新的设备身份
+  （v5.log: v5 device=1562827840592346）；而 Api 自 12 月 5 日起优先带「本机注册身份」（iid/cdid/device_id），
+  TV 账号的登录态却是用随包 device.json 身份（iid=1483706410472489）建立的 → 上游判「登录态和本机设备对不上」，
+  取流接口全部 200 空包（net.log：player/v1、video_tab/video_model、multi_video_model 都是 bytes=0，详情接口正常）。
+- 修复：videoModel 的旧路由全空时，用随包身份（DEV_IID/CDID/DEVICE_ID）再试一次旧路由；成功就把
+  identity_use_bundled 写进 hg_device，之后 currentIid/currentCdid/currentDeviceId 都用随包身份，并恢复
+  hg_device 里的 iid/cdid（之前被注册身份覆盖）。另加桌面版回退路由
+  GET /reading/bookapi/video_tab/multi_video_model/v1/（参数同桌面）。
+- 实测：14:13 起 闪婚老公动了心 第 28 集已缓存、第 29/30/31 集「选中轨道 1080p」并「播放中」，取流恢复；
+  不需要重新扫码登录。之后 5 秒自动隐藏/上下集/选集季等流程都恢复正常验证。
+- 右上角浮层真机验证（播放中 1.25×）：
+  - 按右键 → 右上角小进度条 + 「0:13 / 2:27」，约 2.5 秒后消失（截图 H1/H2）；
+  - 按确定暂停 → 右上角「1:22 / 2:27 ▶」常驻；底部控制栏 5 秒后收起，浮层仍在（H3/H4）；
+  - 再按确定继续 → 浮层隐藏、状态「播放中」（H5）。

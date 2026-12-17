@@ -36,6 +36,10 @@ public final class Api {
     private static final String K_IID = "iid";
     private static final String K_CDID = "cdid";
 
+    /** 取流时发现当前注册身份取不到流（登录态是按随包身份建的）后，后续请求都改用随包身份。 */
+    private static final String K_USE_BUNDLED = "identity_use_bundled";
+    private static final ThreadLocal<Boolean> BUNDLED_REQUEST = new ThreadLocal<>();
+
     /** 兜底身份：随包的已注册设备（来自桌面端 device-bundled.json）。 */
     private static final String DEV_IID = "1483706410472489";
     private static final String DEV_CDID = "e6225c85-a5d9-420c-8a4f-44ae89f87f3e";
@@ -64,9 +68,15 @@ public final class Api {
         String iid = sp.getString(K_IID, null);
         String cdid = sp.getString(K_CDID, null);
         // 每次安装自己注册的身份优先：取流/搜索都按它校验，用随包的旧身份会被上游回空。
+        // 例外：取流时发现注册身份取不到、随包身份能取到时（账号登录态是按随包身份建的），
+        // 以后就固定用随包身份，别让新注册的设备 id 再把登录态冲掉。
         cn.hongguo.tv.v5.DeviceRegistration.Identity registered =
                 cn.hongguo.tv.v5.DeviceRegistration.load(context);
-        if (registered != null && registered.iid != null && !registered.iid.isEmpty()
+        if (bundledIdentity()) {
+            iid = DEV_IID;
+            cdid = DEV_CDID;
+            sp.edit().putString(K_IID, iid).putString(K_CDID, cdid).apply();
+        } else if (registered != null && registered.iid != null && !registered.iid.isEmpty()
                 && registered.cdid != null && !registered.cdid.isEmpty()) {
             iid = registered.iid;
             cdid = registered.cdid;
@@ -343,7 +353,18 @@ public final class Api {
      */
     /** 每次请求现读：首次启动注册完设备后，不需要重建 Api 也能用上新身份。 */
     /** 每次请求现读：注册可能晚于 Api 构造，快照会让请求一直带旧身份。 */
+    private boolean bundledIdentity() {
+        if (Boolean.TRUE.equals(BUNDLED_REQUEST.get())) return true;
+        try {
+            return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getBoolean(K_USE_BUNDLED, false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private String currentIid() {
+        if (bundledIdentity()) return DEV_IID;
         cn.hongguo.tv.v5.DeviceRegistration.Identity registered =
                 cn.hongguo.tv.v5.DeviceRegistration.load(context);
         if (registered != null && registered.iid != null && !registered.iid.isEmpty()) return registered.iid;
@@ -352,6 +373,7 @@ public final class Api {
     }
 
     private String currentCdid() {
+        if (bundledIdentity()) return DEV_CDID;
         cn.hongguo.tv.v5.DeviceRegistration.Identity registered =
                 cn.hongguo.tv.v5.DeviceRegistration.load(context);
         if (registered != null && registered.cdid != null && !registered.cdid.isEmpty()) return registered.cdid;
@@ -360,6 +382,7 @@ public final class Api {
     }
 
     private String currentDeviceId() {
+        if (bundledIdentity()) return DEV_DEVICE_ID;
         // 和 iid 用同一套身份：本机注册的优先，别再混用随包旧 id。
         cn.hongguo.tv.v5.DeviceRegistration.Identity registered =
                 cn.hongguo.tv.v5.DeviceRegistration.load(context);
@@ -1148,7 +1171,36 @@ public final class Api {
      * 换成已注册身份后立刻回 5 档（360p~1080p，全 bytevc1）。
      */
     public JSONObject videoModel(String vid) throws IOException {
-        // 旧路由（三条）都可能直接抛「空响应」，逐条兜住后交给 v5。
+        JSONObject result = oldModelRoutes(vid);
+        if (result != null) return result;
+        // 旧路由全是 200 空包：常见原因是账号登录时用的是随包设备身份，而后来 V5 注册的新设备
+        // 身份被优先带上了（登录态和本机设备对不上）。换回随包身份再试一次取流；成功就记住，
+        // 以后所有请求都用随包身份（别再让新注册的 device id 把登录态冲掉）。
+        BUNDLED_REQUEST.set(Boolean.TRUE);
+        try {
+            result = oldModelRoutes(vid);
+        } finally {
+            BUNDLED_REQUEST.remove();
+        }
+        if (result != null) {
+            try {
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                        .putBoolean(K_USE_BUNDLED, true)
+                        .putString(K_IID, DEV_IID).putString(K_CDID, DEV_CDID).apply();
+            } catch (Throwable ignored) { }
+            return result;
+        }
+        // 上游现在只给走 SDK v5（X-Medusa）会话的客户端发播放地址。
+        try {
+            return v5VideoModel(vid);
+        } catch (IOException v5Error) {
+            throw new IOException("取流失败：旧取流接口返回空响应（登录态和本机设备对不上，"
+                    + "可去「我的」重新扫码登录），" + v5Error.getMessage());
+        }
+    }
+
+    /** 三条旧取流路由（player/v1 → video_tab/multi → video_tab/video_model → 批量接口）。 */
+    private JSONObject oldModelRoutes(String vid) throws IOException {
         JSONObject modern = null;
         try {
             modern = multiVideoModel(vid);
@@ -1160,11 +1212,11 @@ public final class Api {
             if (code==110001||code==100001||code==100002) throw new IOException("手机播放暂时受限，请稍后重试");
             if (findVideoModel(modern, vid) != null) return modern;
         }
-        JSONObject plain = plainMultiVideoModel(vid);
-        if (plain != null) {
-            int plainCode = plain.optInt("code", 0);
-            if (plainCode==401||plainCode==403||plainCode==8||plainCode==1001) throw new IOException("手机登录态已失效，请重新登录后播放");
-            if (findVideoModel(plain, vid) != null) return plain;
+        // 桌面端（hg-fork）的回退顺序：video_tab/multi_video_model → video_tab/video_model → multi_video_model。
+        try {
+            JSONObject tabMulti = videoTabMultiModel(vid);
+            if (tabMulti != null && findVideoModel(tabMulti, vid) != null) return tabMulti;
+        } catch (IOException ignored) {
         }
         JSONObject j = null;
         Map<String, String> q = new LinkedHashMap<>();
@@ -1177,8 +1229,60 @@ public final class Api {
             }
         }
         if (j != null && trackCount(j) >= 2) return j;
-        // 上游现在只给走 SDK v5（X-Medusa）会话的客户端发播放地址。
-        return v5VideoModel(vid);
+        JSONObject plain = plainMultiVideoModel(vid);
+        if (plain != null) {
+            int plainCode = plain.optInt("code", 0);
+            if (plainCode==401||plainCode==403||plainCode==8||plainCode==1001) throw new IOException("手机登录态已失效，请重新登录后播放");
+            if (findVideoModel(plain, vid) != null) return plain;
+        }
+        return null;
+    }
+
+    /**
+     * 桌面端回退路由：GET /reading/bookapi/video_tab/multi_video_model/v1/。
+     *
+     * <p>桌面版在 player/v1 返回 200 空包时会走这条；TV 之前只有更老的
+     * video_tab/video_model。响应里 video_model 可能在 data.video_model_data[vid]
+     * 或 data[vid] 下，这里统一包回 videoModel() 期望的形态。</p>
+     */
+    private JSONObject videoTabMultiModel(String vid) throws IOException {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("video_id", vid);
+        q.put("video_id_type", "0");
+        q.put("device_level", "1");
+        q.put("need_all_video_definition", "1");
+        q.put("need_mp4_align", "0");
+        q.put("use_os_player", "0");
+        q.put("video_platform", "1024");
+        q.put("source", "0");
+        q.put("from_video_id", "");
+        JSONObject raw = get("/reading/bookapi/video_tab/multi_video_model/v1/", q);
+        JSONObject data = raw == null ? null : raw.optJSONObject("data");
+        if (data == null) return null;
+        JSONObject rows = data.optJSONObject("video_model_data");
+        if (rows == null) rows = data;
+        JSONObject entry = rows.optJSONObject(vid);
+        if (entry == null) return null;
+        JSONObject model = entry.optJSONObject("video_model");
+        if (model == null) {
+            String text = entry.optString("video_model", "");
+            if (!text.isEmpty()) {
+                try { model = new JSONObject(text); } catch (Exception ignored) { }
+            }
+        }
+        if (model == null) return null;
+        JSONObject item = new JSONObject();
+        JSONObject dataOut = new JSONObject();
+        JSONObject wrapper = new JSONObject();
+        try {
+            item.put("video_model", model);
+            dataOut.put(vid, item);
+            wrapper.put("code", 0);
+            wrapper.put("data", dataOut);
+        } catch (Exception error) {
+            throw new IOException("取流响应格式异常");
+        }
+        return wrapper;
     }
     /** 旧路由全空时的最后一条路：SDK v5 取流。 */
     private JSONObject v5VideoModel(String vid) throws IOException {
