@@ -32,7 +32,7 @@ public class LibraryActivity extends TvActivity {
     public static Intent reservations(android.content.Context context){return new Intent(context,LibraryActivity.class).putExtra("reservations",true);}
     private LibraryRepository library;
     private LinearLayout content,root;
-    private TextView summary,sync,previous,next;
+    private TextView summary,sync;
     private EditText search;
     private ScrollView scroll;
     private View firstRecordAction;
@@ -47,12 +47,15 @@ public class LibraryActivity extends TvActivity {
     private boolean reserveLoading;
     private int reserveOffset;
     private static final int RESERVE_PAGE=8;
-    private int offset;
+    /** 已加载的条数：焦点走到最后一行时再追加一页，不再用上一页/下一页按钮。 */
+    private int loaded=PAGE_SIZE;
+    private int lastTotal;
+    private View lastRowView;
     private String query="",currentOwner="";
     private static final int PAGE_SIZE=24;
     private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable refresh=this::render;
-    private final Runnable searched=()->{offset=0;render();};
+    private final Runnable searched=()->{loaded=PAGE_SIZE;render();};
     private final java.util.Set<String> requestedMetadata=new java.util.HashSet<>();
 
     @Override protected void onCreate(Bundle saved){
@@ -61,7 +64,7 @@ public class LibraryActivity extends TvActivity {
             library=LibraryRepository.get(this);
             favorites=getIntent().getBooleanExtra("favorites",false);
             reservations=getIntent().getBooleanExtra("reservations",false);
-            if(saved!=null){offset=saved.getInt("offset");query=saved.getString("query","");}
+            if(saved!=null){loaded=Math.max(PAGE_SIZE,saved.getInt("loaded",PAGE_SIZE));query=saved.getString("query","");}
             buildUi();
             if(reservations){controlsRow.setVisibility(View.GONE);pagingRow.setVisibility(View.GONE);loadReservations();}
             render();
@@ -96,23 +99,35 @@ public class LibraryActivity extends TvActivity {
         search=new EditText(this);search.setId(View.generateViewId());search.setTag("history-search");search.setSingleLine(true);search.setHint(favorites?"搜索追剧作品":"搜索全部观看历史");search.setTextSize(16);search.setTextColor(TvUi.TEXT);search.setHintTextColor(TvUi.DIM);search.setPadding(dp(16),0,dp(16),0);search.setBackground(TvFocus.stateBg(this,12,TvUi.SURFACE,0xFF263750,0xFF324259,TvUi.ACCENT));search.setText(query);controls.addView(search,new LinearLayout.LayoutParams(0,dp(46),1));
         TextView clear=TvUi.button(this,"清空搜索",false,()->search.setText(""));LinearLayout.LayoutParams clearLp=new LinearLayout.LayoutParams(dp(112),dp(44));clearLp.setMargins(dp(12),0,0,0);controls.addView(clear,clearLp);root.addView(controls);
         controlsRow.setVisibility(View.GONE);
-        search.setOnEditorActionListener((v,action,event)->{hideKeyboard();ui.removeCallbacks(searched);offset=0;render();if(firstRecordAction!=null)firstRecordAction.requestFocus();return true;});
+        search.setOnEditorActionListener((v,action,event)->{hideKeyboard();ui.removeCallbacks(searched);loaded=PAGE_SIZE;render();if(firstRecordAction!=null)firstRecordAction.requestFocus();return true;});
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){query=s.toString();ui.removeCallbacks(searched);ui.postDelayed(searched,200);}public void afterTextChanged(Editable s){}});
         scroll=new ScrollView(this);scroll.setFocusable(false);scroll.setVerticalScrollBarEnabled(false);scroll.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);content=TvUi.column(this);content.setPadding(0,dp(14),0,dp(10));scroll.addView(content);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        pagingRow=TvUi.row(this);LinearLayout paging=pagingRow;previous=TvUi.button(this,"上一页",false,()->{offset=Math.max(0,offset-PAGE_SIZE);scroll.scrollTo(0,0);render();});previous.setTag("history-previous");next=TvUi.button(this,"下一页",false,()->{offset+=PAGE_SIZE;scroll.scrollTo(0,0);render();});next.setTag("history-next");paging.addView(previous,new LinearLayout.LayoutParams(dp(110),dp(44)));paging.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));paging.addView(TvUi.text(this,"记录保存在本机 · 联网后自动同步",13,TvUi.DIM));paging.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));paging.addView(next,new LinearLayout.LayoutParams(dp(110),dp(44)));root.addView(paging);setContentView(root);sync.requestFocus();
+        pagingRow=TvUi.row(this);
+        pagingRow.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        pagingRow.addView(TvUi.text(this,"记录保存在本机 · 联网后自动同步",13,TvUi.DIM));
+        pagingRow.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        root.addView(pagingRow);
+        // 焦点走到列表最后一行时自动加载下一页（不再有上一页/下一页按钮）。
+        scroll.getViewTreeObserver().addOnGlobalFocusChangeListener((before,now)->{
+            if(now==null||lastRowView==null||loaded>=lastTotal)return;
+            if(now.getParent()!=lastRowView)return;
+            final int at=loaded;
+            content.post(()->{if(!isDestroyed()&&loaded==at&&loaded<lastTotal){loaded+=PAGE_SIZE;render();}});
+        });
+        setContentView(root);sync.requestFocus();
     }
     private void render(){
         if(isDestroyed()||content==null)return;
         if(deleteToggle!=null)deleteToggle.setText(deleteMode?"完成":"删除");
         if(reservations){renderReservations();return;}
-        String owner=library.owner();if(!currentOwner.equals(owner)){offset=0;currentOwner=owner;requestedMetadata.clear();}
+        String owner=library.owner();if(!currentOwner.equals(owner)){loaded=PAGE_SIZE;currentOwner=owner;requestedMetadata.clear();}
         View old=getCurrentFocus();Object tag=old==null?null:old.getTag();boolean contained=isWithin(old,content);int scrollY=scroll.getScrollY();
         content.removeAllViews();sync.setText(library.syncing()?"正在同步…":"同步手机记录");sync.setEnabled(Account.load(this).loggedIn()&&!library.syncing());
         List<List<View>> focus=new ArrayList<>();int total;
-        if(favorites){List<Api.Series> all=library.store().favorites(owner);List<Api.Series> filtered=new ArrayList<>();for(Api.Series s:all)if(query.isEmpty()||s.title.toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT))||s.seriesId.equals(query))filtered.add(s);total=filtered.size();offset=adjustOffset(total);
-            List<Api.Series> page=filtered.subList(offset,Math.min(total,offset+PAGE_SIZE));for(int from=0;from<page.size();from+=5){LinearLayout row=TvUi.row(this);List<View> cells=new ArrayList<>();for(int i=0;i<5;i++){if(from+i>=page.size()){row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));continue;}Api.Series s=page.get(from+i);View card=favoriteCard(s);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(138),-2);p.setMargins(0,0,i==4?0:dp(14),dp(14));row.addView(card,p);cells.add(card);}content.addView(row);focus.add(cells);}
+        if(favorites){List<Api.Series> all=library.store().favorites(owner);List<Api.Series> filtered=new ArrayList<>();for(Api.Series s:all)if(query.isEmpty()||s.title.toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT))||s.seriesId.equals(query))filtered.add(s);total=filtered.size();
+            List<Api.Series> page=filtered.subList(0,Math.min(total,loaded));for(int from=0;from<page.size();from+=5){LinearLayout row=TvUi.row(this);List<View> cells=new ArrayList<>();for(int i=0;i<5;i++){if(from+i>=page.size()){row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));continue;}Api.Series s=page.get(from+i);View card=favoriteCard(s);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(138),-2);p.setMargins(0,0,i==4?0:dp(14),dp(14));row.addView(card,p);cells.add(card);}content.addView(row);focus.add(cells);}
         }else{
-            total=library.store().count(owner,query);offset=adjustOffset(total);List<WatchRecord> rows=library.store().page(owner,query,offset,PAGE_SIZE);String group="";List<WatchRecord> needMeta=new ArrayList<>();List<WatchRecord> groupRows=new ArrayList<>();
+            total=library.store().count(owner,query);List<WatchRecord> rows=library.store().page(owner,query,0,Math.min(total,loaded));String group="";List<WatchRecord> needMeta=new ArrayList<>();List<WatchRecord> groupRows=new ArrayList<>();
             for(WatchRecord record:rows){String date=date(record.watchedAt);if(!date.equals(group)){group=date;TextView title=TvUi.heading(this,date,18);title.setPadding(0,dp(14),0,dp(12));content.addView(title);}
                 groupRows.add(record);
                 if((record.title.isEmpty()||record.cover.isEmpty())&&requestedMetadata.add(record.seriesId))needMeta.add(record);
@@ -123,15 +138,16 @@ public class LibraryActivity extends TvActivity {
             }
             if(!needMeta.isEmpty())library.enrich(needMeta);
         }
-        previous.setEnabled(offset>0);next.setEnabled(offset+PAGE_SIZE<total);
-        String count=total+" 部作品"+(total>PAGE_SIZE?" · "+(offset/PAGE_SIZE+1)+" / "+((total+PAGE_SIZE-1)/PAGE_SIZE)+" 页":"");
+        String count=total+" 部作品"+(loaded<total?" · 已加载 "+Math.min(loaded,total)+" / "+total:"");
         summary.setText((Account.load(this).loggedIn()?"本机与云端记录":"本机记录 · 登录可同步手机进度")+" · "+count+(!library.error().isEmpty()?"\n"+library.error():""));
         if(total==0){LinearLayout empty=TvUi.column(this);empty.setPadding(dp(28),dp(40),dp(28),dp(36));empty.setBackground(TvFocus.round(this,18,TvUi.SURFACE,0,0));empty.addView(TvUi.heading(this,!query.isEmpty()?"没有找到匹配的作品":favorites?"把想看的故事留下来":"你的故事从这里开始",26));TextView hint=TvUi.text(this,!query.isEmpty()?"换个剧名或关键词试试。":favorites?"在剧集详情选择加入追剧，就能从这里快速找到。":"播放后会自动保存集数、位置和观看时间，记录不会因为数量多而被截断。",16,TvUi.DIM);hint.setPadding(0,dp(14),0,dp(20));empty.addView(hint);TextView action=TvUi.button(this,query.isEmpty()?"去发现好剧":"清空搜索",true,()->{if(!query.isEmpty())search.setText("");else finish();});empty.addView(action);content.addView(empty);focus.add(java.util.Collections.singletonList(action));}
-        TvFocus.linkRows(focus);firstRecordAction=focus.isEmpty()?null:focus.get(0).get(0);if(!focus.isEmpty()){for(View v:focus.get(0))v.setNextFocusUpId(search.getId());List<View> last=focus.get(focus.size()-1);for(View v:last)v.setNextFocusDownId(next.isEnabled()?next.getId():previous.isEnabled()?previous.getId():search.getId());search.setNextFocusDownId(focus.get(0).get(0).getId());}
+        TvFocus.linkRows(focus);firstRecordAction=focus.isEmpty()?null:focus.get(0).get(0);
+        lastRowView=(total>0&&!focus.isEmpty())?(View)focus.get(focus.size()-1).get(0).getParent():null;
+        lastTotal=total;
+        if(!focus.isEmpty()){for(View v:focus.get(0))v.setNextFocusUpId(search.getId());List<View> last=focus.get(focus.size()-1);boolean more=loaded<total;for(View v:last)v.setNextFocusDownId(more?v.getId():focus.get(0).get(0).getId());search.setNextFocusDownId(focus.get(0).get(0).getId());}
         content.post(()->{if(isDestroyed())return;if(contained&&tag!=null){View restored=content.findViewWithTag(tag);if(restored!=null)restored.requestFocus();else if(!focus.isEmpty())focus.get(0).get(0).requestFocus();}scroll.scrollTo(0,scrollY);});
     }
-    private int adjustOffset(int total){return total==0?0:Math.min(offset,(total-1)/PAGE_SIZE*PAGE_SIZE);}
-    /** 历史卡片：海报 + 删除模式下的删除标记 + 两行剧名 + 底部进度条，宽度就是海报宽度。 */
+    /** 历史卡片：海报 + 删除模式下的删除标记 + 多行剧名 + 底部进度条，宽度就是海报宽度。 */
     private View historyCard(WatchRecord r){
         LinearLayout card=TvUi.column(this);
         card.setId(View.generateViewId());
@@ -220,7 +236,7 @@ public class LibraryActivity extends TvActivity {
     @Override protected void onResume(){super.onResume();if(library!=null){library.observe(refresh);render();library.sync(false);library.uploadPending();}}
     @Override protected void onPause(){if(library!=null)library.unobserve(refresh);super.onPause();}
     @Override protected void onDestroy(){ui.removeCallbacks(searched);if(library!=null)library.unobserve(refresh);super.onDestroy();}
-    @Override protected void onSaveInstanceState(Bundle state){state.putInt("offset",offset);state.putString("query",query);super.onSaveInstanceState(state);}
+    @Override protected void onSaveInstanceState(Bundle state){state.putInt("loaded",loaded);state.putString("query",query);super.onSaveInstanceState(state);}
     // ------------------------------------------------------------ 预约（只读同步）
 
     private void loadReservations(){
@@ -245,7 +261,6 @@ public class LibraryActivity extends TvActivity {
     private void renderReservations(){
         content.removeAllViews();
         boolean loggedIn=Account.load(this).loggedIn();
-        previous.setEnabled(false);next.setEnabled(false);
         int offline=0,online=0;
         for(Reservations.Item item:reserveItems) if(item.online) online++; else offline++;
         summary.setText((loggedIn?"账号里的预约 · "+(offline+online)+" 部":"登录后同步账号里的预约")
