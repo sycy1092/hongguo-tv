@@ -125,6 +125,8 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     private android.app.AlertDialog playbackMenu;
     private android.app.AlertDialog episodePicker;
     private android.app.AlertDialog seasonPicker;
+    private android.app.AlertDialog qualityPicker;
+    private android.app.AlertDialog speedPicker;
     private TextView seasonsView;
     private SeasonRepository seasons;
     private SeasonRepository.Overview seasonOverview;
@@ -1130,33 +1132,32 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
 
     // ------------------------------------------------------------ Control visibility
 
-    private static final long OVERLAY_HIDE_MS = 3000;
+    /** 控制栏 5 秒没有操作就自动收起（暂停时也一样）。 */
+    private static final long OVERLAY_HIDE_MS = 5000;
 
     private final Runnable hideOverlay = () -> {
-        if (overlay == null || player == null || !prepared || !foreground || userPaused) return;
-        // 工具栏有焦点时不自动收起：用户正在遥控器上选按钮。
-        if (toolbarFocused()) { scheduleHideOverlay(); return; }
-        try {
-            if (player.isPlaying()) {
-                setToolbarFocusable(false);
-                overlay.animate().alpha(0f).setDuration(250).start();
-            }
-        } catch (IllegalStateException ignored) { }
+        if (overlay == null || !foreground || isFinishing() || isDestroyed()) return;
+        // 选清晰度/倍速/选集等弹窗还开着的时候不算空闲，等弹窗关掉再重新计时。
+        if (episodePicker != null && episodePicker.isShowing()
+                || seasonPicker != null && seasonPicker.isShowing()
+                || playbackMenu != null && playbackMenu.isShowing()
+                || qualityPicker != null && qualityPicker.isShowing()
+                || speedPicker != null && speedPicker.isShowing()) {
+            scheduleHideOverlay();
+            return;
+        }
+        // 准备中/起播失败时把状态留在屏幕上（尤其失败原因），别 5 秒后一起藏掉。
+        if (!prepared) {
+            scheduleHideOverlay();
+            return;
+        }
+        // 焦点在按钮上也照样收起：自动隐藏后会清掉焦点，左右键回到快进/快退。
+        hideToolbar();
     };
 
-    /** 播放开始后隐藏叠加层；播放控制操作会重新显示。 */
+    /** 重新开始 5 秒自动隐藏计时。任何遥控操作都会调用它。 */
     private void scheduleHideOverlay() {
         ui.removeCallbacks(hideOverlay);
-        // 暂停时不自动隐藏：用户暂停通常就是想看进度/切清晰度，
-        // 3 秒后把界面藏起来反而碍事。
-        if (player != null && prepared) {
-            try {
-                if (!player.isPlaying()) {
-                    return;
-                }
-            } catch (Throwable ignored) {
-            }
-        }
         ui.postDelayed(hideOverlay, OVERLAY_HIDE_MS);
     }
 
@@ -1390,6 +1391,8 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                 showPlaybackMenu();
                 return true;
             }
+            // 在按钮上按方向键也算操作，重新计 5 秒。
+            scheduleHideOverlay();
             return super.onKeyDown(keyCode, event);
         }
         // 只有播放器处理的操作显示反馈，不因系统或未知按键遮挡画面。
@@ -1478,7 +1481,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         showOverlay();
         String[] names=new String[CAPS.length];
         for(int i=0;i<CAPS.length;i++)names[i]=CAP_NAMES[i]+(i==capIndex?" · 当前":"");
-        new android.app.AlertDialog.Builder(this)
+        qualityPicker = new android.app.AlertDialog.Builder(this)
                 .setTitle("清晰度")
                 .setSingleChoiceItems(names,capIndex,(d,which)->{d.dismiss();if(which!=capIndex)applyQuality(which);})
                 .setNegativeButton("返回播放",null)
@@ -1503,7 +1506,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         showOverlay();
         String[] names=new String[SPEEDS.length];
         for(int i=0;i<SPEEDS.length;i++)names[i]=speedName(SPEEDS[i])+(i==speedIndex?" · 当前":"");
-        new android.app.AlertDialog.Builder(this)
+        speedPicker = new android.app.AlertDialog.Builder(this)
                 .setTitle("倍速")
                 .setSingleChoiceItems(names,speedIndex,(d,which)->{
                     d.dismiss();
