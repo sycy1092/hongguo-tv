@@ -226,7 +226,6 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         loadGeneration++;
         if (prefetcher != null) prefetcher.cancel();
         if (preparation != null) preparation.cancel();
-        if (isFinishing()) cn.hongguo.phone.ui.PlaybackService.stop(this);
         releasePlayer();
         preparer = null;
         ui.removeCallbacksAndMessages(null);
@@ -504,10 +503,6 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         titleView.setText(label + " ›   第 " + num + " 集");
         if (badgeView != null) {
             badgeView.setText(label.isEmpty() ? "第 " + num + " 集" : label + " · 第 " + num + " 集");
-        }
-        // 通知栏上的剧名/集数跟着标题一起更新。
-        if (!isFinishing() && titleView != null) {
-            cn.hongguo.phone.ui.PlaybackService.ensure(this, titleView.getText().toString());
         }
     }
 
