@@ -101,11 +101,9 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private FrameLayout videoBox;
     private LinearLayout topBar, bottomBar;
     private TextView statusView, timeView, titleView, favoriteBtn, badgeView;
-    private ImageView brightnessBtn;
+    private BrightnessBar brightnessBar;
     /** prepareAsync 卡在「缓冲中」时的重试计数。 */
     private int prepareRetries;
-    private TextView brightnessHud;
-    private final Runnable hideBrightnessHudRunnable = this::hideBrightnessHud;
     private ImageView playPause, fullscreenBtn;
     private SeekBar seekBar;
     private boolean dragging;
@@ -467,26 +465,16 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             }
         });
 
-        // 左侧亮度按钮：透明底太阳图标；按住上下滑动调亮度（上滑变亮、下滑变暗）。
-        brightnessBtn = iconButton(R.drawable.ic_brightness, false);
-        brightnessBtn.setBackground(null);
-        brightnessBtn.setContentDescription("亮度");
-        brightnessBtn.setOnTouchListener(brightnessTouch);
+        // 左侧亮度条（跟官方一样）：太阳图标居中；按住上下滑动时展开成竖条，下半截点亮表示亮度。
+        brightnessBar = new BrightnessBar(this);
+        brightnessBar.setContentDescription("亮度");
+        brightnessBar.setBrightness(brightness > 0 ? brightness : systemBrightness());
+        brightnessBar.setOnTouchListener(brightnessTouch);
         FrameLayout.LayoutParams brightnessLp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                PhoneUi.dp(this, 52), PhoneUi.dp(this, 44),
                 Gravity.START | Gravity.CENTER_VERTICAL);
         brightnessLp.leftMargin = PhoneUi.dp(this, 6);
-        videoBox.addView(brightnessBtn, brightnessLp);
-
-        // 调亮度时的提示（图标右边、同侧），松手后自己消失。
-        brightnessHud = PhoneUi.text(this, "", 13, 0xFFFFFFFF);
-        brightnessHud.setGravity(Gravity.CENTER);
-        brightnessHud.setPadding(PhoneUi.dp(this, 12), PhoneUi.dp(this, 6), PhoneUi.dp(this, 12), PhoneUi.dp(this, 6));
-        brightnessHud.setBackground(PhoneUi.rounded(0xAA000000, 12, this));
-        brightnessHud.setVisibility(View.GONE);
-        FrameLayout.LayoutParams hudLp = new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL);
-        hudLp.leftMargin = PhoneUi.dp(this, 64);
-        videoBox.addView(brightnessHud, hudLp);
+        videoBox.addView(brightnessBar, brightnessLp);
 
         setContentView(root);
         updateTitle();
@@ -511,8 +499,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         topBar.setVisibility(visible ? View.VISIBLE : View.GONE);
         if (badgeView != null) badgeView.setVisibility(visible ? View.GONE : View.VISIBLE);
         bottomBar.setVisibility(visible ? View.VISIBLE : View.GONE);
-        if (brightnessBtn != null) brightnessBtn.setVisibility(visible ? View.VISIBLE : View.GONE);
-        if (!visible && brightnessHud != null) brightnessHud.setVisibility(View.GONE);
+        if (brightnessBar != null) brightnessBar.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (!visible) collapseBrightnessBar();
         if (visible) scheduleHide();
         else ui.removeCallbacks(hideControls);
         // 控制条显隐同步切换状态栏，并重算画面尺寸。
@@ -1149,89 +1137,58 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     /** 底部一排按钮：字号和内边距都比默认紧凑，窄屏才放得下 7 个。 */
     /** 底部一排图标按钮：统一 44×34dp 的圆角底，图标居中。 */
-    /** 太阳图标上的手势：按住上下滑动调亮度（上滑变亮、下滑变暗），轻点只看当前值。 */
+    /** 亮度条的拖动范围：按住上下滑约 260dp 走满 10%~100%。 */
+    private static final int BRIGHTNESS_DRAG_DP = 260;
+
+    /** 太阳/亮度条的手势：按下展开竖条，上下滑动调亮度，松手一会儿收回成图标。 */
     private final View.OnTouchListener brightnessTouch = new View.OnTouchListener() {
         private float startY;
         private float startValue;
-        private boolean dragging;
 
         @Override public boolean onTouch(View view, MotionEvent event) {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    ui.removeCallbacks(hideBrightnessHudRunnable);
+                    ui.removeCallbacks(collapseBrightnessRunnable);
                     startY = event.getRawY();
                     startValue = brightness > 0 ? brightness : systemBrightness();
-                    dragging = false;
-                    showBrightnessHud(startValue);
+                    expandBrightnessBar();
                     return true;
                 case MotionEvent.ACTION_MOVE: {
                     float dy = startY - event.getRawY();
-                    if (!dragging && Math.abs(dy) > PhoneUi.dp(PlayerActivity.this, 6)) dragging = true;
-                    if (dragging) {
-                        float value = startValue + dy / PhoneUi.dp(PlayerActivity.this, 420);
-                        setBrightness(value);
-                        showBrightnessHud(brightness);
-                    }
+                    float value = startValue + dy / PhoneUi.dp(PlayerActivity.this, BRIGHTNESS_DRAG_DP);
+                    setBrightness(value);
                     return true;
                 }
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    ui.postDelayed(hideBrightnessHudRunnable, 900);
+                    ui.postDelayed(collapseBrightnessRunnable, 900);
                     return true;
             }
             return false;
         }
     };
 
-    private void showBrightnessHud(float value) {
-        if (brightnessHud == null) return;
-        brightnessHud.setText("亮度 " + Math.round(value * 100) + "%");
-        brightnessHud.setVisibility(View.VISIBLE);
-        ui.removeCallbacks(hideBrightnessHudRunnable);
+    private final Runnable collapseBrightnessRunnable = this::collapseBrightnessBar;
+
+    private void expandBrightnessBar() {
+        if (brightnessBar == null) return;
+        brightnessBar.setExpanded(true);
+        resizeBrightnessBar(PhoneUi.dp(this, 240));
     }
 
-    private void hideBrightnessHud() {
-        if (brightnessHud != null) brightnessHud.setVisibility(View.GONE);
+    private void collapseBrightnessBar() {
+        if (brightnessBar == null) return;
+        ui.removeCallbacks(collapseBrightnessRunnable);
+        brightnessBar.setExpanded(false);
+        resizeBrightnessBar(PhoneUi.dp(this, 44));
     }
 
-    /** 亮度面板：滑块 10%~100%，实时改本窗口亮度并记下。 */
-    private void showBrightnessPicker() {
-        ui.removeCallbacks(hideControls);
-        Dialog dialog = new Dialog(this);
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout panel = PhoneUi.column(this);
-        panel.setBackground(PhoneUi.rounded(0xFF191C22, 16, 0xFF2A2E36, this));
-        panel.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 14), PhoneUi.dp(this, 16), PhoneUi.dp(this, 14));
-        float current = brightness > 0 ? brightness : systemBrightness();
-        final TextView heading = PhoneUi.title(this, "亮度 " + Math.round(current * 100) + "%", 16);
-        panel.addView(heading);
-        SeekBar bar = new SeekBar(this);
-        bar.setMax(90);
-        bar.setProgress(Math.max(0, Math.round(current * 100) - 10));
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar seek, int progress, boolean fromUser) {
-                if (!fromUser) return;
-                float value = (progress + 10) / 100f;
-                setBrightness(value);
-                heading.setText("亮度 " + Math.round(value * 100) + "%");
-            }
-            @Override public void onStartTrackingTouch(SeekBar seek) { }
-            @Override public void onStopTrackingTouch(SeekBar seek) { }
-        });
-        panel.addView(bar, new LinearLayout.LayoutParams(-1, -2));
-        dialog.setContentView(panel);
-        dialog.show();
-        Window window = dialog.getWindow();
-        if (window != null) {
-            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            WindowManager.LayoutParams params = window.getAttributes();
-            params.dimAmount = 0.4f;
-            params.gravity = Gravity.BOTTOM;
-            params.width = WindowManager.LayoutParams.MATCH_PARENT;
-            window.setAttributes(params);
+    private void resizeBrightnessBar(int height) {
+        ViewGroup.LayoutParams lp = brightnessBar.getLayoutParams();
+        if (lp != null && lp.height != height) {
+            lp.height = height;
+            brightnessBar.setLayoutParams(lp);
         }
-        dialog.setOnDismissListener(d -> scheduleHide());
     }
 
     private float systemBrightness() {
@@ -1251,6 +1208,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         lp.screenBrightness = brightness;
         getWindow().setAttributes(lp);
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putFloat("brightness", brightness).apply();
+        if (brightnessBar != null) brightnessBar.setBrightness(brightness);
     }
 
     private void applyBrightness() {
