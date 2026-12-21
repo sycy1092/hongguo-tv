@@ -447,3 +447,22 @@ HiTV-M1 实机（1.3.17）：观看历史去掉「上一页 / 下一页」，摘
 - 修复：这些卡片行显式 setGravity(Gravity.TOP)。
 - 改后实测（uiautomator）：历史卡片顶边 = 日期标题底边 371px（改前 357px），海报顶 383px = 卡片顶 + 6dp；
   首页热播封面 748px = rail 顶 736 + 6dp；详情季卡顶 795px = 全部季标题底 795px。
+
+## 2026-12-21 TV 缓存自动清理
+
+- 现状：MediaCache 落在 app 内部 cache/media（解密后 mp4，按 vid+清晰度 MD5 命名），原上限 2GB，
+  只有 PlayerActivity.onDestroy 才 trim()，而且不按年龄清；盒子 /data 5.6G，只剩约 1.6G。
+- 改动：
+  · MediaCache.trim(long limitBytes, long maxAgeMillis)：按「未使用时长 + 总量」清；.enc/.part 这类
+    临时文件在按年龄清时只删超过 1 小时的（避免和启动时的下载并行冲突）；旧 trim() 仍适用 2GB 上限。
+  · 新增 TvCacheJanitor（tv 源集）：MAX_MEDIA_BYTES=512MB、MAX_MEDIA_AGE_MS=7 天；trim() 清 MediaCache、
+    过期 catalog-v1 json、旧安装包；autoTrimAsync() 后台线程在 MainActivity.onCreate 调用；
+    PlayerActivity.onDestroy 改用同样限额；usedBytes()/clearAll()/format() 给账号页用。
+  · AccountActivity 顶栏加「清理缓存 N MB」按钮（显示全 cacheDir 占用）：点开确认框，确认后清空播放缓存
+    + 片库快照，状态行提示「已清理缓存 XXX MB」，按钮数字刷新；观看记录/追剧/预约不受影响。
+- 实测（盒子 192.168.3.54）：
+  · 升级后首次启动，logcat HgCache：自动清理缓存 2795.8 MB -> 494.8 MB（删了不少 7MB~17MB 的旧 mp4）；
+  · 账号页顶栏按钮显示「清理缓存 495 MB」；确认框文案正常；点「清理」后日志
+    「手动清理缓存 494.8 MB -> 0.0 MB」，状态行「已清理缓存 495 MB」，按钮变成「清理缓存 32 KB」；
+  · 清完后从选集继续播第 36 集：重新下载/解密「第 36 集 就绪」→「播放中（续播）」，第 37/38 集正常预取；
+  · 再次安装启动（缓存未超限、无过期文件）无清理日志，不误删。

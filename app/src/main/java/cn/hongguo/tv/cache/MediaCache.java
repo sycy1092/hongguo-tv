@@ -59,44 +59,76 @@ public final class MediaCache {
         return true;
     }
 
-    /** 清理：先删残留的 .enc，再按最后访问时间淘汰到上限以内。 */
+    /** 临时文件（.enc 密文 / .part 未提交的明文）放多久算残留（按年龄清理时只删超过这个时长的）。 */
+    private static final long STALE_TEMP_MS = 60L * 60L * 1000L;
+
+    /** 清理：先删残留的临时文件，再按最后访问时间淘汰到上限以内。 */
     public void trim() {
+        trim(MAX_BYTES, 0);
+    }
+
+    /**
+     * 按「总量 + 未使用时长」清理：先删残留临时文件；明文超过 maxAgeMillis 没再被访问就删；
+     * 剩下的按最后访问时间淘汰到 limitBytes 以内。
+     *
+     * @param limitBytes   明文缓存保留上限（字节）
+     * @param maxAgeMillis 多久没访问就删（毫秒；&lt;=0 表示不按年龄清，只按上限）
+     * @return 本次删掉的字节数
+     */
+    public long trim(long limitBytes, long maxAgeMillis) {
         File[] files = dir.listFiles();
         if (files == null) {
-            return;
+            return 0;
         }
+        long freed = 0;
+        long now = System.currentTimeMillis();
         long total = 0;
         java.util.List<File> alive = new java.util.ArrayList<>();
         for (File f : files) {
             if (!f.isFile()) {
                 continue;
             }
-            // 密文是中间产物，任何时刻都可以删（下次播放重新下）
-            if (f.getName().endsWith(".enc")) {
-                if (f.delete()) {
-                    Log.i(TAG, "清理残留密文 " + f.getName());
+            String name = f.getName();
+            long len = f.length();
+            // 密文 / 未提交的明文是中间产物。旧行为是任何时刻都可删；自动清理可能和
+            // 下载并行（启动时），所以按年龄清的时候只删放久了的，别动正在写的。
+            if (name.endsWith(".enc") || name.endsWith(".part")) {
+                if (maxAgeMillis <= 0 || now - f.lastModified() > STALE_TEMP_MS) {
+                    if (f.delete()) {
+                        freed += len;
+                        Log.i(TAG, "清理残留临时文件 " + name);
+                    }
                 }
                 continue;
             }
-            total += f.length();
+            if (maxAgeMillis > 0 && now - f.lastModified() > maxAgeMillis) {
+                if (f.delete()) {
+                    freed += len;
+                    Log.i(TAG, "清理过期缓存 " + name + " (" + len / 1024 / 1024 + "MB)");
+                }
+                continue;
+            }
+            total += len;
             alive.add(f);
         }
-        if (total <= MAX_BYTES) {
-            return;
+        if (total <= limitBytes) {
+            return freed;
         }
         // 最久未访问的排前面
         java.util.Collections.sort(alive, (a, b) ->
                 Long.compare(a.lastModified(), b.lastModified()));
         for (File f : alive) {
-            if (total <= MAX_BYTES) {
+            if (total <= limitBytes) {
                 break;
             }
             long len = f.length();
             if (f.delete()) {
                 total -= len;
+                freed += len;
                 Log.i(TAG, "淘汰 " + f.getName() + " (" + len / 1024 / 1024 + "MB)");
             }
         }
+        return freed;
     }
 
     /** 缓存占用（字节）。 */

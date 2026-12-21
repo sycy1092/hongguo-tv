@@ -68,6 +68,7 @@ public class MainActivity extends TvActivity {
         if(saved!=null){page=saved.getInt("page");genre=saved.getInt("genre");theme=saved.getString("theme","");themeName=saved.getString("themeName","全部题材");sort=saved.getString("sort","hot_score");}
         buildUi();load(false);loadThemes();autoCheckUpdate();
         cn.hongguo.tv.update.ApkInstaller.cleanOld(this);
+        TvCacheJanitor.autoTrimAsync(this);
         if(cn.hongguo.tv.BuildConfig.DEBUG){android.util.DisplayMetrics metrics=getResources().getDisplayMetrics();Log.i("HgQA","density="+metrics.density+" scaled="+metrics.scaledDensity+" fontScale="+getResources().getConfiguration().fontScale);}
         if(cn.hongguo.tv.BuildConfig.DEBUG) openSeriesProbe();
     }

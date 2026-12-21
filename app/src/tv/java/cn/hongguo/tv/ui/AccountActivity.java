@@ -98,6 +98,7 @@ public class AccountActivity extends TvActivity {
     private Button sendCodeBtn;
     private Button loginBtn;
     private TextView statusView;
+    private Button cacheButton;
     private View accountBack;
     private boolean loggedInUi;
     private boolean compactLogin;
@@ -179,6 +180,23 @@ public class AccountActivity extends TvActivity {
         // 整个按钮不存在，用户没法自救。
         LinearLayout spacer = new LinearLayout(this);
         top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        // 「清理缓存」放在顶栏：未登录也能看到当前占用、手动清一下。
+        cacheButton = new Button(this);
+        cacheButton.setText("清理缓存");
+        cacheButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        cacheButton.setTextColor(TvUi.TEXT);
+        cacheButton.setAllCaps(false);
+        cacheButton.setMinWidth(0);
+        cacheButton.setMinHeight(0);
+        cacheButton.setPadding(dp(14), 0, dp(14), 0);
+        cacheButton.setBackground(TvFocus.stateBg(this, 10, TvUi.SURFACE,
+                0xFF263750, 0xFF324259, TvUi.ACCENT));
+        cacheButton.setTag("account-cache");
+        cacheButton.setOnClickListener(v -> confirmClearCache());
+        LinearLayout.LayoutParams cacheLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+        cacheLp.setMargins(0, 0, dp(10), 0);
+        top.addView(cacheButton, cacheLp);
         Button upd = new Button(this);
         upd.setText("检查更新");
         upd.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
@@ -795,7 +813,42 @@ public class AccountActivity extends TvActivity {
         }
     }
 
-    // --------------------------------------------------------------- 状态
+    // ------------------------------------------------------------ 缓存
+
+    /** 后台读缓存占用，更新顶栏按钮文字。 */
+    private void updateCacheLabel() {
+        final Button button = cacheButton;
+        if (button == null) return;
+        new Thread(() -> {
+            final long bytes = TvCacheJanitor.usedBytes(this);
+            runOnUiThread(() -> {
+                if (button != cacheButton || isFinishing() || isDestroyed()) return;
+                button.setText(bytes > 0 ? "清理缓存 " + TvCacheJanitor.format(bytes) : "清理缓存");
+            });
+        }, "tv-cache-size").start();
+    }
+
+    private void confirmClearCache() {
+        final long before = TvCacheJanitor.usedBytes(this);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("清理缓存")
+                .setMessage("当前缓存 " + TvCacheJanitor.format(before)
+                        + "。\n清理只删播放缓存和片库快照，不影响观看记录、追剧和预约；重新播放会重新缓存。")
+                .setPositiveButton("清理", (dialog, which) -> clearCacheNow())
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void clearCacheNow() {
+        new Thread(() -> {
+            final long freed = TvCacheJanitor.clearAll(this);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                setStatus("已清理缓存 " + TvCacheJanitor.format(freed));
+                updateCacheLabel();
+            });
+        }, "tv-cache-clear").start();
+    }
 
     private void refresh() {
         Account a = Account.load(this);
@@ -1608,6 +1661,7 @@ public class AccountActivity extends TvActivity {
         super.onResume();
         foreground = true;
         if(loginForm!=null)refresh();
+        updateCacheLabel();
         refreshSmsButtons();
         // 回前台只恢复轮询，不要重新生成二维码：手机上确认的是旧码，换码就永远对不上。
         qrOwner = new java.lang.ref.WeakReference<>(this);

@@ -2023,7 +2023,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         if (playbackMenu != null) playbackMenu.dismiss();
         if (episodePicker != null) episodePicker.dismiss();
         releasePlayer();
-        if (cache != null) new Thread(() -> { synchronized (preparationLock) { cache.trim(); } }, "cache-trim").start();
+        if (cache != null) new Thread(() -> { synchronized (preparationLock) { cache.trim(TvCacheJanitor.MAX_MEDIA_BYTES, TvCacheJanitor.MAX_MEDIA_AGE_MS); } }, "cache-trim").start();
         super.onDestroy();
     }
 
