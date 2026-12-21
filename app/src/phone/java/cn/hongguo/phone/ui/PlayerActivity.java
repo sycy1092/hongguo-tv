@@ -102,6 +102,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private LinearLayout topBar, bottomBar;
     private TextView statusView, timeView, titleView, favoriteBtn, badgeView;
     private ImageView brightnessBtn;
+    /** prepareAsync 卡在「缓冲中」时的重试计数。 */
+    private int prepareRetries;
     private TextView brightnessHud;
     private final Runnable hideBrightnessHudRunnable = this::hideBrightnessHud;
     private ImageView playPause, fullscreenBtn;
@@ -1602,6 +1604,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     return;
                 }
                 player = media;
+                prepareRetries = 0;
                 // 解码器报的真实尺寸最可靠（模型字段可能缺失），以它为准再校正一次。
                 if (media.getVideoWidth() > 0 && media.getVideoHeight() > 0) {
                     setStageAspect(media.getVideoWidth(), media.getVideoHeight());
@@ -1628,6 +1631,20 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             });
             mp.prepareAsync();
             statusView.setText("缓冲中…");
+            // 本地文件坏了时 prepareAsync 会一直停在「缓冲中…」：12 秒没起来就删缓存重下一次。
+            final File loadingFile = file;
+            ui.postDelayed(() -> {
+                if (player != null || pendingFile != loadingFile || isFinishing() || isDestroyed()) return;
+                if (++prepareRetries > 2) {
+                    statusView.setText("播放器准备超时，请换一集试试");
+                    return;
+                }
+                Log.w(TAG, "prepareAsync 超时，删掉缓存重试");
+                releasePlayer();
+                loadingFile.delete();
+                statusView.setText("缓存异常，正在重新下载…");
+                play(index);
+            }, 12000);
         } catch (Exception error) {
             Log.w(TAG, "播放器初始化失败", error);
             statusView.setText("播放失败，请重试");
