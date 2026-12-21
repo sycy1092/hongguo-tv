@@ -101,6 +101,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private FrameLayout videoBox;
     private LinearLayout topBar, bottomBar;
     private TextView statusView, timeView, titleView, favoriteBtn, badgeView;
+    private ImageView brightnessBtn;
     private ImageView playPause, fullscreenBtn;
     private SeekBar seekBar;
     private boolean dragging;
@@ -115,6 +116,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private EpisodePrefetcher prefetcher;
     private TextView speedBtn, qualityBtn;
     private float speed = 1f;
+    private float brightness = -1f;
     /** 清晰度上限（1080/720/540…），来自本机偏好。 */
     private int qualityCap = PhoneTracks.DEFAULT_CAP;
     /** 画面模式：true = 铺满整屏（等比裁切），false = 适应（整幅可见，留黑边）。 */
@@ -165,8 +167,10 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         speed = getSharedPreferences(PREFS, MODE_PRIVATE).getFloat("speed", 1f);
         qualityCap = getSharedPreferences(PREFS, MODE_PRIVATE).getInt("quality", PhoneTracks.DEFAULT_CAP);
         fillScreen = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("fill2", false);
+        brightness = getSharedPreferences(PREFS, MODE_PRIVATE).getFloat("brightness", -1f);
 
         buildUi();
+        applyBrightness();
         // 从推荐页点剧名进来时，直接把这个剧的简介弹出来（和点播放页标题同一个面板）。
         if (getIntent().getBooleanExtra("showInfo", false)) {
             ui.postDelayed(this::showSeriesInfo, 900);
@@ -460,6 +464,16 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             }
         });
 
+        // 左侧亮度按钮（和官方一样）：只调本窗口亮度，退出播放页恢复系统亮度。
+        brightnessBtn = iconButton(R.drawable.ic_brightness, false);
+        brightnessBtn.setContentDescription("亮度");
+        brightnessBtn.setOnClickListener(v -> showBrightnessPicker());
+        FrameLayout.LayoutParams brightnessLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.START | Gravity.CENTER_VERTICAL);
+        brightnessLp.leftMargin = PhoneUi.dp(this, 12);
+        videoBox.addView(brightnessBtn, brightnessLp);
+
         setContentView(root);
         updateTitle();
         setControlsVisible(true);
@@ -487,6 +501,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         topBar.setVisibility(visible ? View.VISIBLE : View.GONE);
         if (badgeView != null) badgeView.setVisibility(visible ? View.GONE : View.VISIBLE);
         bottomBar.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (brightnessBtn != null) brightnessBtn.setVisibility(visible ? View.VISIBLE : View.GONE);
         if (visible) scheduleHide();
         else ui.removeCallbacks(hideControls);
         // 控制条显隐同步切换状态栏，并重算画面尺寸。
@@ -1123,6 +1138,72 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     /** 底部一排按钮：字号和内边距都比默认紧凑，窄屏才放得下 7 个。 */
     /** 底部一排图标按钮：统一 44×34dp 的圆角底，图标居中。 */
+    /** 亮度面板：滑块 10%~100%，实时改本窗口亮度并记下。 */
+    private void showBrightnessPicker() {
+        ui.removeCallbacks(hideControls);
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel = PhoneUi.column(this);
+        panel.setBackground(PhoneUi.rounded(0xFF191C22, 16, 0xFF2A2E36, this));
+        panel.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 14), PhoneUi.dp(this, 16), PhoneUi.dp(this, 14));
+        float current = brightness > 0 ? brightness : systemBrightness();
+        final TextView heading = PhoneUi.title(this, "亮度 " + Math.round(current * 100) + "%", 16);
+        panel.addView(heading);
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(90);
+        bar.setProgress(Math.max(0, Math.round(current * 100) - 10));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seek, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                float value = (progress + 10) / 100f;
+                setBrightness(value);
+                heading.setText("亮度 " + Math.round(value * 100) + "%");
+            }
+            @Override public void onStartTrackingTouch(SeekBar seek) { }
+            @Override public void onStopTrackingTouch(SeekBar seek) { }
+        });
+        panel.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+        dialog.setContentView(panel);
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.dimAmount = 0.4f;
+            params.gravity = Gravity.BOTTOM;
+            params.width = WindowManager.LayoutParams.MATCH_PARENT;
+            window.setAttributes(params);
+        }
+        dialog.setOnDismissListener(d -> scheduleHide());
+    }
+
+    private float systemBrightness() {
+        try {
+            int value = android.provider.Settings.System.getInt(
+                    getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS, 128);
+            return Math.max(0.1f, Math.min(1f, value / 255f));
+        } catch (Exception ignored) {
+            return 0.5f;
+        }
+    }
+
+    /** 只改当前播放窗口的亮度（不碰系统设置，退出播放页自动恢复）。 */
+    private void setBrightness(float value) {
+        brightness = Math.max(0.1f, Math.min(1f, value));
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.screenBrightness = brightness;
+        getWindow().setAttributes(lp);
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putFloat("brightness", brightness).apply();
+    }
+
+    private void applyBrightness() {
+        if (brightness <= 0) return;
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.screenBrightness = brightness;
+        getWindow().setAttributes(lp);
+    }
+
     private ImageView iconButton(int icon, boolean primary) {
         ImageView view = new ImageView(this);
         view.setImageResource(icon);
