@@ -102,6 +102,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private LinearLayout topBar, bottomBar;
     private TextView statusView, timeView, titleView, favoriteBtn, badgeView;
     private ImageView brightnessBtn;
+    private TextView brightnessHud;
+    private final Runnable hideBrightnessHudRunnable = this::hideBrightnessHud;
     private ImageView playPause, fullscreenBtn;
     private SeekBar seekBar;
     private boolean dragging;
@@ -464,15 +466,26 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             }
         });
 
-        // 左侧亮度按钮（和官方一样）：只调本窗口亮度，退出播放页恢复系统亮度。
+        // 左侧亮度按钮：透明底太阳图标；按住上下滑动调亮度（上滑变亮、下滑变暗）。
         brightnessBtn = iconButton(R.drawable.ic_brightness, false);
+        brightnessBtn.setBackground(null);
         brightnessBtn.setContentDescription("亮度");
-        brightnessBtn.setOnClickListener(v -> showBrightnessPicker());
+        brightnessBtn.setOnTouchListener(brightnessTouch);
         FrameLayout.LayoutParams brightnessLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.START | Gravity.CENTER_VERTICAL);
-        brightnessLp.leftMargin = PhoneUi.dp(this, 12);
+        brightnessLp.leftMargin = PhoneUi.dp(this, 6);
         videoBox.addView(brightnessBtn, brightnessLp);
+
+        // 调亮度时的提示（图标右边、同侧），松手后自己消失。
+        brightnessHud = PhoneUi.text(this, "", 13, 0xFFFFFFFF);
+        brightnessHud.setGravity(Gravity.CENTER);
+        brightnessHud.setPadding(PhoneUi.dp(this, 12), PhoneUi.dp(this, 6), PhoneUi.dp(this, 12), PhoneUi.dp(this, 6));
+        brightnessHud.setBackground(PhoneUi.rounded(0xAA000000, 12, this));
+        brightnessHud.setVisibility(View.GONE);
+        FrameLayout.LayoutParams hudLp = new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL);
+        hudLp.leftMargin = PhoneUi.dp(this, 64);
+        videoBox.addView(brightnessHud, hudLp);
 
         setContentView(root);
         updateTitle();
@@ -502,6 +515,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         if (badgeView != null) badgeView.setVisibility(visible ? View.GONE : View.VISIBLE);
         bottomBar.setVisibility(visible ? View.VISIBLE : View.GONE);
         if (brightnessBtn != null) brightnessBtn.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (!visible && brightnessHud != null) brightnessHud.setVisibility(View.GONE);
         if (visible) scheduleHide();
         else ui.removeCallbacks(hideControls);
         // 控制条显隐同步切换状态栏，并重算画面尺寸。
@@ -1138,6 +1152,51 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     /** 底部一排按钮：字号和内边距都比默认紧凑，窄屏才放得下 7 个。 */
     /** 底部一排图标按钮：统一 44×34dp 的圆角底，图标居中。 */
+    /** 太阳图标上的手势：按住上下滑动调亮度（上滑变亮、下滑变暗），轻点只看当前值。 */
+    private final View.OnTouchListener brightnessTouch = new View.OnTouchListener() {
+        private float startY;
+        private float startValue;
+        private boolean dragging;
+
+        @Override public boolean onTouch(View view, MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    ui.removeCallbacks(hideBrightnessHudRunnable);
+                    startY = event.getRawY();
+                    startValue = brightness > 0 ? brightness : systemBrightness();
+                    dragging = false;
+                    showBrightnessHud(startValue);
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    float dy = startY - event.getRawY();
+                    if (!dragging && Math.abs(dy) > PhoneUi.dp(PlayerActivity.this, 6)) dragging = true;
+                    if (dragging) {
+                        float value = startValue + dy / PhoneUi.dp(PlayerActivity.this, 420);
+                        setBrightness(value);
+                        showBrightnessHud(brightness);
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    ui.postDelayed(hideBrightnessHudRunnable, 900);
+                    return true;
+            }
+            return false;
+        }
+    };
+
+    private void showBrightnessHud(float value) {
+        if (brightnessHud == null) return;
+        brightnessHud.setText("亮度 " + Math.round(value * 100) + "%");
+        brightnessHud.setVisibility(View.VISIBLE);
+        ui.removeCallbacks(hideBrightnessHudRunnable);
+    }
+
+    private void hideBrightnessHud() {
+        if (brightnessHud != null) brightnessHud.setVisibility(View.GONE);
+    }
+
     /** 亮度面板：滑块 10%~100%，实时改本窗口亮度并记下。 */
     private void showBrightnessPicker() {
         ui.removeCallbacks(hideControls);
