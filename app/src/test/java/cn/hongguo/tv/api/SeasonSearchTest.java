@@ -56,7 +56,7 @@ public class SeasonSearchTest {
             try { SeasonSearch.find("春风", query -> response); fail(); } catch (IOException expected) { }
         }
     }
-    @Test public void searchStopsAtFourPagesAndFortyUniqueCandidates() throws Exception {
+    @Test public void searchStopsAtFourPagesAndCapsAt120UniqueCandidates() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         List<Api.Series> result = SeasonSearch.find("春风", query -> {
             int number = calls.incrementAndGet();
@@ -65,9 +65,9 @@ public class SeasonSearchTest {
         });
         assertEquals(4, calls.get()); assertEquals(4, result.size());
         JSONArray many = new JSONArray(); for (int i = 0; i < 60; i++) many.put(series(String.valueOf(12345678 + i), "作品" + i));
-        JSONObject response = page(many, true, "1", null, null); calls.set(0);
+        JSONObject response = page(many, false, "1", null, null); calls.set(0);
         result = SeasonSearch.find("春风", query -> { calls.incrementAndGet(); return response; });
-        assertEquals(40, result.size()); assertEquals(1, calls.get());
+        assertEquals(60, result.size()); assertEquals(1, calls.get());
     }
     @Test public void networkFailureGetsFixedDiagnosticAndNextCallCanRetry() throws Exception {
         AtomicInteger calls = new AtomicInteger(); JSONObject response = page(new JSONArray().put(series("12345678", "春风")), false, null, null, null);

@@ -1535,6 +1535,15 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                         ? "取流失败，请稍后重试" : error.getMessage());
             }
         }, "phone-prepare").start();
+        // 看门狗：30 秒还停在「缓冲中…」就走 fail()（自动连播会重试本集 / 跳下一集），不无限等。
+        ui.postDelayed(() -> {
+            if (request != loadGeneration || player != null) return;
+            CharSequence text = statusView.getText();
+            if (text != null && (text.toString().contains("缓冲中") || text.toString().contains("正在重试"))) {
+                Log.w(TAG, "准备超时，仍然停在缓冲中");
+                fail(request, "加载超时，请重试");
+            }
+        }, 30000);
     }
 
     private void startPlayer(File plain) {

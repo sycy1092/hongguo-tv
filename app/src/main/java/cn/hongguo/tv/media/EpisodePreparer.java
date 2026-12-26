@@ -41,6 +41,7 @@ public final class EpisodePreparer {
         this.cache = cache;
     }
 
+
     /**
      * 准备一集。
      *
@@ -83,26 +84,57 @@ public final class EpisodePreparer {
     /**
      * 同一集同时只允许一个准备任务读写固定缓存文件。
      *
-     * 后台预取和前台切集可能同时准备同一集（预取还没停下，切集已经进来），
-     * 两边都写 plainFile/cipherFile/.part，一边下载完删掉临时文件另一边就失败，
-     * 表现为切集卡在「缓冲中」。按集号串行化，后到的等前一个取消/结束再开始。
+     * 后台预取和前台切集可能同时准备同一集（预取还没停下，切集已经进来）。按集号串行化，
+     * 而且**前台优先**：等 0.4 秒还拿不到锁（说明预取正卡在网络读上），直接打断占锁线程，
+     * 最多再等 3 秒；还拿不到就报错交给播放器的自动重试，绝不无限停在「缓冲中…」。
      */
-    private static final java.util.concurrent.ConcurrentHashMap<String,Object> FILE_LOCKS =
+    private static final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.locks.ReentrantLock> FILE_LOCKS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Thread> FILE_LOCK_HOLDERS =
             new java.util.concurrent.ConcurrentHashMap<>();
 
-    private static Object fileLock(String vid) {
-        Object lock = FILE_LOCKS.get(vid);
+    private static java.util.concurrent.locks.ReentrantLock fileLock(String vid) {
+        java.util.concurrent.locks.ReentrantLock lock = FILE_LOCKS.get(vid);
         if (lock != null) return lock;
-        Object created = new Object();
-        Object existing = FILE_LOCKS.putIfAbsent(vid, created);
+        java.util.concurrent.locks.ReentrantLock created = new java.util.concurrent.locks.ReentrantLock();
+        java.util.concurrent.locks.ReentrantLock existing = FILE_LOCKS.putIfAbsent(vid, created);
         return existing == null ? created : existing;
     }
 
     private void prepare(String vid, String definition, java.util.List<String> urls, String spadeA,
                         boolean encrypted, PreparationCancellation cancellation, Listener l) {
-        synchronized (fileLock(vid)) {
+        java.util.concurrent.locks.ReentrantLock lock = fileLock(vid);
+        boolean locked;
+        try {
+            locked = lock.tryLock(400, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException stop) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        if (!locked) {
+            Thread holder = FILE_LOCK_HOLDERS.get(vid);
+            if (holder != null && holder != Thread.currentThread()) {
+                Log.w(TAG, "等待同一集的缓存锁超时，打断占锁线程（多半是后台预取卡住了）");
+                holder.interrupt();
+            }
+            try {
+                locked = lock.tryLock(3000, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException stop) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        if (!locked) {
+            l.onError("这一集准备超时，请重试");
+            return;
+        }
+        try {
+            FILE_LOCK_HOLDERS.put(vid, Thread.currentThread());
             if (cancellation.cancelled() || Thread.currentThread().isInterrupted()) return;
             prepareLocked(vid, definition, urls, spadeA, encrypted, cancellation, l);
+        } finally {
+            FILE_LOCK_HOLDERS.remove(vid, Thread.currentThread());
+            lock.unlock();
         }
     }
 
