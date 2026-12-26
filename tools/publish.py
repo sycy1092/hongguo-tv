@@ -12,7 +12,7 @@ from urllib.parse import quote
 from github import request, token
 
 ROOT=Path(__file__).resolve().parents[1]
-REPO="dddmiku/hongguo-tv"
+REPO="sycy1092/hongguo-tv"
 API="https://api.github.com/repos/"+REPO
 SIGNING_CERT="7009c6ca8eedca64e259e16964e4112f6b181aaf7e47d9680a8d05b33af364e8"
 

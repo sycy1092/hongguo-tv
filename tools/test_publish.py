@@ -20,7 +20,7 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(tv["versionCode"],14)
         self.assertEqual(tv["size"],len(b"signed-test-placeholder"))
         self.assertEqual(tv["sha256"],result["sha256"])
-        self.assertEqual(tv["url"],"https://github.com/dddmiku/hongguo-tv/releases/download/v1.1.3/hongguo-tv-1.1.3.APK")
+        self.assertEqual(tv["url"],"https://github.com/sycy1092/hongguo-tv/releases/download/v1.1.3/hongguo-tv-1.1.3.APK")
     def test_release_notes_select_only_the_current_version(self):
         """The published body must describe this build, not the whole history."""
         from pathlib import Path
@@ -70,8 +70,8 @@ class PublishTest(unittest.TestCase):
         with self.assertRaises(ValueError):publish.feed("1.1.3",True,Path("unused.APK"),"")
     def test_app_and_publisher_use_only_new_tv_repository(self):
         source=(ROOT/"app/src/main/java/cn/hongguo/tv/update/Updater.java").read_text(encoding="utf-8")
-        self.assertIn('REPO = "dddmiku/hongguo-tv"',source)
+        self.assertIn('REPO = "sycy1092/hongguo-tv"',source)
         self.assertNotIn("hongguo-desktop-releases",source)
-        self.assertEqual(publish.REPO,"dddmiku/hongguo-tv")
+        self.assertEqual(publish.REPO,"sycy1092/hongguo-tv")
 
 if __name__=="__main__":unittest.main()

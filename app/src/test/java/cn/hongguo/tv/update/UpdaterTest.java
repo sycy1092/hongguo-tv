@@ -11,7 +11,7 @@ public class UpdaterTest {
     @Test public void readsPublishedTvContractAndIgnoresDesktopVersion() throws Exception {
         JSONObject tv = new JSONObject().put("version", "1.3.3").put("versionCode", 19)
                 .put("size", 2766619)
-                .put("url", "https://github.com/dddmiku/hongguo-tv/releases/download/v1.3.3/hongguo-tv-1.3.3.APK")
+                .put("url", "https://github.com/sycy1092/hongguo-tv/releases/download/v1.3.3/hongguo-tv-1.3.3.APK")
                 .put("sha256", "b920c40e43e72d4f876af00990353dd4e022e1bc58ebee7a3da8f0cb360665c1");
         JSONObject manifest = new JSONObject().put("version", "1.4.8")
                 .put("platforms", new JSONObject().put("android-tv", tv));
