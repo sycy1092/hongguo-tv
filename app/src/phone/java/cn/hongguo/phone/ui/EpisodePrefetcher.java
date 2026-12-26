@@ -38,6 +38,7 @@ final class EpisodePrefetcher {
     /** 取消正在进行的预缓存（切集、退出、暂停都调用）。 */
     void cancel() {
         generation++;
+        cn.hongguo.tv.util.DiagLog.log("prefetch-cancel", "gen=" + generation);
         PreparationCancellation current = cancellation;
         cancellation = null;
         if (current != null) current.cancel();
@@ -52,6 +53,7 @@ final class EpisodePrefetcher {
         cap = qualityCap > 0 ? qualityCap : PhoneTracks.DEFAULT_CAP;
         if (vids == null || vids.isEmpty()) return;
         final int run = generation;
+        cn.hongguo.tv.util.DiagLog.log("prefetch-start", "gen=" + run + " count=" + vids.size());
         Thread thread = new Thread(() -> {
             int started = 0;
             for (String vid : vids) {
@@ -60,6 +62,7 @@ final class EpisodePrefetcher {
                 if (started >= AHEAD) return;
                 started++;
                 try {
+                    cn.hongguo.tv.util.DiagLog.log("prefetch-pick", "vid=" + vid);
                     TrackPicker.Track track = PhoneTracks.pick(api, vid, cap);
                     if (run != generation || Thread.currentThread().isInterrupted()) return;
                     if (cache.has(vid, track.definition)) continue;
@@ -67,7 +70,8 @@ final class EpisodePrefetcher {
                     if (run != generation) { token.cancel(); return; }
                     cancellation = token;
                     try {
-                        preparer.prepare(vid, track, token, new EpisodePreparer.Listener() {
+                        cn.hongguo.tv.util.DiagLog.log("prefetch-prepare", "vid=" + vid + " def=" + track.definition);
+                    preparer.prepare(vid, track, token, new EpisodePreparer.Listener() {
                             @Override public void onProgress(String stage, int pct) { }
                             @Override public void onDone(java.io.File plain) { }
                             @Override public void onError(String message) { }

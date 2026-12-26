@@ -42,6 +42,7 @@ final class PhoneTracks {
                 throw unavailable;
             } catch (IOException error) {
                 last = error;
+                cn.hongguo.tv.util.DiagLog.log("pick-retry", "attempt=" + attempt + " vid=" + vid + " err=" + error.getMessage());
                 if (attempt < 2) {
                     try { Thread.sleep(800L * (attempt + 1)); } catch (InterruptedException stop) {
                         Thread.currentThread().interrupt();

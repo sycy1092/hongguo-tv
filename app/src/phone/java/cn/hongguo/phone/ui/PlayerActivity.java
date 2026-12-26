@@ -166,6 +166,11 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
         preparer = new EpisodePreparer(cache);
         prefetcher = new EpisodePrefetcher(api, cache, preparer);
+        try {
+            java.io.File diagDir = getExternalFilesDir(null);
+            cn.hongguo.tv.util.DiagLog.init(diagDir != null ? diagDir : getFilesDir());
+        } catch (Exception ignored) {
+        }
         speed = getSharedPreferences(PREFS, MODE_PRIVATE).getFloat("speed", 1f);
         qualityCap = getSharedPreferences(PREFS, MODE_PRIVATE).getInt("quality", PhoneTracks.DEFAULT_CAP);
         fillScreen = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("fill2", false);
@@ -1469,6 +1474,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
         final Episode episode = episodes.get(position);
         final int request = ++loadGeneration;
+        cn.hongguo.tv.util.DiagLog.log("play", "pos=" + position + " num=" + episode.num + " auto=" + auto
+                + " req=" + request + " quality=" + qualityCap + " sid=" + seriesId + " vid=" + episode.vid);
         if (preparation != null) preparation.cancel();
         final PreparationCancellation cancellation = new PreparationCancellation();
         preparation = cancellation;
@@ -1509,6 +1516,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     return;
                 }
                 if (request != loadGeneration || cancellation.cancelled()) return;
+                cn.hongguo.tv.util.DiagLog.log("pick-ok", "num=" + episode.num + " req=" + request
+                        + " def=" + track.definition + " urls=" + (track.urls == null ? 0 : track.urls.size()));
                 final TrackPicker.Track selected = track;
                 final int trackWidth = selected.width, trackHeight = selected.height;
                 ui.post(() -> {
@@ -1519,18 +1528,26 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 });
                 preparer.prepare(episode.vid, selected, cancellation, new EpisodePreparer.Listener() {
                     @Override public void onProgress(String stage, int pct) {
+                        if (!"下载中".equals(stage) || pct <= 0 || pct >= 100 || pct % 10 == 0) {
+                            cn.hongguo.tv.util.DiagLog.log("progress", "num=" + episode.num + " req=" + request
+                                    + " stage=" + stage + " pct=" + pct);
+                        }
                         post(request, () -> statusView.setText("第 " + episode.num + " 集 "
                                 + stage + (pct > 0 && pct < 100 ? " " + pct + "%" : "")));
                     }
                     @Override public void onDone(File plain) {
+                        cn.hongguo.tv.util.DiagLog.log("prepare-done", "num=" + episode.num + " req=" + request
+                                + " bytes=" + (plain == null ? -1 : plain.length()));
                         post(request, () -> startPlayer(plain));
                     }
                     @Override public void onError(String message) {
+                        cn.hongguo.tv.util.DiagLog.log("prepare-error", "num=" + episode.num + " req=" + request + " msg=" + message);
                         fail(request, message);
                     }
                 }, () -> PhoneTracks.pick(api, episode.vid, qualityCap));
             } catch (Exception error) {
                 Log.w(TAG, "准备失败", error);
+                cn.hongguo.tv.util.DiagLog.log("play-error", "num=" + episode.num + " req=" + request + " err=" + error);
                 fail(request, error.getMessage() == null || error.getMessage().isEmpty()
                         ? "取流失败，请稍后重试" : error.getMessage());
             }
@@ -1541,6 +1558,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             CharSequence text = statusView.getText();
             if (text != null && (text.toString().contains("缓冲中") || text.toString().contains("正在重试"))) {
                 Log.w(TAG, "准备超时，仍然停在缓冲中");
+                cn.hongguo.tv.util.DiagLog.log("watchdog", "req=" + request + " num=" + episode.num + " text=" + text);
                 fail(request, "加载超时，请重试");
             }
         }, 30000);
@@ -1567,6 +1585,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 }
                 player = media;
                 prepareRetries = 0;
+                cn.hongguo.tv.util.DiagLog.log("prepared", "num=" + currentNum() + " duration=" + media.getDuration());
                 // 解码器报的真实尺寸最可靠（模型字段可能缺失），以它为准再校正一次。
                 if (media.getVideoWidth() > 0 && media.getVideoHeight() > 0) {
                     setStageAspect(media.getVideoWidth(), media.getVideoHeight());
@@ -1597,6 +1616,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             final File loadingFile = file;
             ui.postDelayed(() -> {
                 if (player != null || pendingFile != loadingFile || isFinishing() || isDestroyed()) return;
+                cn.hongguo.tv.util.DiagLog.log("prepare-timeout", "retries=" + prepareRetries + " file=" + loadingFile.getName());
                 if (++prepareRetries > 2) {
                     statusView.setText("播放器准备超时，请换一集试试");
                     return;
@@ -1760,6 +1780,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     private void onEpisodeEnd() {
         saveProgressAtDuration();
+        cn.hongguo.tv.util.DiagLog.log("episode-end", "index=" + index + " total=" + episodes.size()
+                + " num=" + currentNum() + " sid=" + seriesId);
         if (index + 1 < episodes.size()) {
             automaticAdvance = true;
             play(index + 1);
@@ -1796,6 +1818,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     setControlsVisible(true);
                     return;
                 }
+                cn.hongguo.tv.util.DiagLog.log("next-season", "next=" + (next == null ? "none" : next.number)
+                        + " current=" + currentNumber);
                 automaticAdvance = true;
                 switchSeason(next, 0, true);
             });
@@ -1845,6 +1869,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         for (int i = index + 1; i < episodes.size() && ahead.size() < 5; i++) {
             ahead.add(episodes.get(i).vid);
         }
+        cn.hongguo.tv.util.DiagLog.log("prefetch-request", "count=" + ahead.size() + " from=" + index);
         prefetcher.start(ahead, qualityCap);
     }
 
@@ -1928,6 +1953,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     private void fail(int request, String message) {
         if (request != loadGeneration) return;
+        cn.hongguo.tv.util.DiagLog.log("fail", "req=" + request + " msg=" + message + " auto=" + autoMode
+                + " count=" + autoFailCount + " index=" + index);
         if (autoMode) {
             if (autoFailCount == 0) {
                 autoFailCount = 1;

@@ -113,8 +113,10 @@ public final class EpisodePreparer {
         }
         if (!locked) {
             Thread holder = FILE_LOCK_HOLDERS.get(vid);
+            cn.hongguo.tv.util.DiagLog.log("lock-wait", "vid=" + vid + " holder=" + (holder == null ? "none" : holder.getName()));
             if (holder != null && holder != Thread.currentThread()) {
                 Log.w(TAG, "等待同一集的缓存锁超时，打断占锁线程（多半是后台预取卡住了）");
+                cn.hongguo.tv.util.DiagLog.log("lock-interrupt", "vid=" + vid + " holder=" + holder.getName());
                 holder.interrupt();
             }
             try {
@@ -125,11 +127,14 @@ public final class EpisodePreparer {
             }
         }
         if (!locked) {
+            cn.hongguo.tv.util.DiagLog.log("lock-timeout", "vid=" + vid + " def=" + definition);
             l.onError("这一集准备超时，请重试");
             return;
         }
         try {
             FILE_LOCK_HOLDERS.put(vid, Thread.currentThread());
+            cn.hongguo.tv.util.DiagLog.log("lock-acquired", "vid=" + vid + " def=" + definition
+                    + " cancelled=" + cancellation.cancelled());
             if (cancellation.cancelled() || Thread.currentThread().isInterrupted()) return;
             prepareLocked(vid, definition, urls, spadeA, encrypted, cancellation, l);
         } finally {
@@ -146,11 +151,13 @@ public final class EpisodePreparer {
         try {
             cancellation.bindWorker();
             if (plain.isFile() && plain.length() > 0) {
+                cn.hongguo.tv.util.DiagLog.log("cache-hit", "vid=" + vid + " bytes=" + plain.length());
                 l.onProgress("已缓存", 100);
                 cancellation.check();
                 l.onDone(plain);
                 return;
             }
+            cn.hongguo.tv.util.DiagLog.log("download-start", "vid=" + vid + " def=" + definition + " urls=" + (urls == null ? 0 : urls.size()));
             l.onProgress("下载中", 0);
             long total = 0;
             for (String url : urls) {
@@ -160,6 +167,7 @@ public final class EpisodePreparer {
             }
             cancellation.check();
             Log.i(TAG, "下载完成 " + total / 1024 + "KB");
+            cn.hongguo.tv.util.DiagLog.log("download-done", "vid=" + vid + " bytes=" + total);
             if (total <= 0) {
                 l.onError("下载失败");
                 return;
@@ -197,6 +205,7 @@ public final class EpisodePreparer {
         } catch (Throwable e) {
             if (!cancellation.cancelled() && !Thread.currentThread().isInterrupted()) {
                 Log.w(TAG, "准备失败类型=" + e.getClass().getSimpleName());
+                cn.hongguo.tv.util.DiagLog.log("prepare-exception", "vid=" + vid + " type=" + e.getClass().getSimpleName() + " msg=" + e.getMessage());
                 l.onError("视频暂时加载失败，请稍后重试");
             }
         } finally {
