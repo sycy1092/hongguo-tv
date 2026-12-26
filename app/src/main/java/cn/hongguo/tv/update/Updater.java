@@ -133,6 +133,54 @@ public final class Updater {
     /** TV 端在 latest.json 里的平台 key。 */
     private static final String TV_KEY = "android-tv";
 
+    /** 手机版在 latest.json 里的平台 key。 */
+    private static final String PHONE_KEY = "android-phone";
+
+    /** 手机版：后台线程调用，读 latest.json 的 android-phone。 */
+    public static Result checkPhone(Context ctx) {
+        String current = localVersion(ctx);
+        for (String mirror : LATEST_URLS) {
+            try {
+                String body = httpGet(mirror);
+                if (body == null || body.isEmpty()) continue;
+                Result result = parsePhoneFeed(current, new JSONObject(body));
+                if (result.ok) return result;
+            } catch (Exception e) {
+                Log.d(TAG, "更新镜像无法读取");
+            }
+        }
+        Result result = new Result();
+        result.current = current;
+        result.error = "无法读取有效的手机更新信息";
+        return result;
+    }
+
+    static Result parsePhoneFeed(String current, JSONObject j) {
+        Result r = new Result();
+        r.current = current;
+        r.error = "更新信息格式异常";
+        JSONObject platforms = j.optJSONObject("platforms");
+        JSONObject phone = platforms == null ? null : platforms.optJSONObject(PHONE_KEY);
+        if (phone == null) return r;
+        String latest = phone.optString("version", "");
+        String apkUrl = phone.optString("url", "");
+        String sha256 = phone.optString("sha256", "");
+        long size = phone.optLong("size", 0);
+        if (!validVersion(latest) || !sha256.matches("[0-9a-fA-F]{64}")
+                || phone.optInt("versionCode", 0) <= 0 || size <= 0 || size > MAX_APK_BYTES) return r;
+        String prefix = "https://github.com/" + REPO + "/releases/download/v";
+        if (!apkUrl.startsWith(prefix) || !apkUrl.endsWith("/hongguo-phone-" + latest + ".APK")) return r;
+        r.ok = true;
+        r.error = "";
+        r.latest = latest;
+        r.notes = phone.optString("notes", j.optString("notes", ""));
+        r.updateAvailable = compare(latest, current) > 0;
+        r.apkUrl = apkUrl;
+        r.sha256 = sha256;
+        r.size = size;
+        return r;
+    }
+
     /** 打开下载页。电视上通常没有浏览器，会由系统给出可用的应用列表。 */
     public static void openDownloadPage(Context ctx, String url) {
         try {

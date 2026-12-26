@@ -14,7 +14,7 @@ from github import request, token
 ROOT=Path(__file__).resolve().parents[1]
 REPO="sycy1092/hongguo-tv"
 API="https://api.github.com/repos/"+REPO
-SIGNING_CERT="7009c6ca8eedca64e259e16964e4112f6b181aaf7e47d9680a8d05b33af364e8"
+SIGNING_CERT="a408bfa207f1af177cabfa69fddd685f7b957e6af2c70155bf4080fddf6c4dec"
 
 def current_release_notes(path, version):
     """Select exactly one version from the chronological release-notes document."""
@@ -33,13 +33,43 @@ def version():
     source=(ROOT/"app/build.gradle").read_text(encoding="utf-8")
     return re.search(r'versionName\s+"([0-9.]+)"',source).group(1),int(re.search(r'versionCode\s+(\d+)',source).group(1))
 
-def feed(tv_version, code, apk, notes):
+def phone_version():
+    source=(ROOT/"app/build.gradle").read_text(encoding="utf-8")
+    names=re.findall(r'versionName\s+"([0-9.]+)"',source)
+    codes=[int(x) for x in re.findall(r'versionCode\s+(\d+)',source)]
+    if len(names)<2 or len(codes)<2:raise ValueError("缺少手机版版本号")
+    return names[1],codes[1]
+
+
+def phone_feed(tv_version, phone_version_value, phone_code, apk, notes):
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",phone_version_value) or isinstance(phone_code,bool) or not isinstance(phone_code,int) or phone_code<1:
+        raise ValueError("手机版本号不正确")
+    if apk.name!="hongguo-phone-"+phone_version_value+".APK":raise ValueError("手机安装包名称与版本不一致")
+    digest=hashlib.sha256(apk.read_bytes()).hexdigest()
+    return {"version":phone_version_value,"versionCode":phone_code,"url":"https://github.com/"+REPO+"/releases/download/v"+tv_version+"/"+apk.name,"size":apk.stat().st_size,"sha256":digest,"notes":notes,"supportedAbis":["arm64-v8a","armeabi-v7a"]}
+
+
+def current_phone_notes(path, version):
+    text = Path(path).read_text(encoding="utf-8")
+    sections = list(re.finditer(r"(?m)^果果短剧 (?P<version>[0-9]+\.[0-9]+\.[0-9]+) (?=·)", text))
+    selected = [index for index, section in enumerate(sections) if section.group("version") == version]
+    if len(selected) != 1:
+        raise RuntimeError("手机版更新说明缺失或重复：" + version)
+    index = selected[0]
+    end = sections[index + 1].start() if index + 1 < len(sections) else len(text)
+    return text[sections[index].start():end].strip() + "\n"
+
+
+def feed(tv_version, code, apk, notes, phone=None):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",tv_version) or isinstance(code,bool) or not isinstance(code,int) or code<1:
         raise ValueError("TV 版本号不正确")
     if apk.name!="hongguo-tv-"+tv_version+".APK":raise ValueError("安装包名称与版本不一致")
     digest=hashlib.sha256(apk.read_bytes()).hexdigest()
     platform={"version":tv_version,"versionCode":code,"url":"https://github.com/"+REPO+"/releases/download/v"+tv_version+"/"+apk.name,"size":apk.stat().st_size,"sha256":digest,"notes":notes,"supportedAbis":["arm64-v8a","armeabi-v7a"]}
-    return {"version":tv_version,"sha256":digest,"notes":notes,"repository":"https://github.com/"+REPO,"platforms":{"android-tv":platform}}
+    platforms={"android-tv":platform}
+    if phone is not None:
+        platforms["android-phone"]=phone
+    return {"version":tv_version,"sha256":digest,"notes":notes,"repository":"https://github.com/"+REPO,"platforms":platforms}
 
 def call(method,path,secret,**kwargs):
     status,data=request(method,API+path,secret,**kwargs)
@@ -113,10 +143,17 @@ def publish(source_commit):
     if not apk.is_file():raise RuntimeError("正式签名安装包尚未生成")
     verify_signature(apk)
     notes=current_release_notes(ROOT/"docs/release-notes.md", tv_version)
+    phone_name,phone_code=phone_version()
+    phone_apk=ROOT/"app/build/outputs/apk/phone/release"/("hongguo-phone-"+phone_name+".apk")
+    if not phone_apk.is_file():raise RuntimeError("手机版正式签名安装包尚未生成")
+    verify_signature(phone_apk)
+    phone_notes=current_phone_notes(ROOT/"docs/phone-release-notes.md", phone_name)
     staging=ROOT/"_work/release";staging.mkdir(parents=True,exist_ok=True)
     public_apk=staging/("hongguo-tv-"+tv_version+".APK");shutil.copyfile(apk,public_apk)
-    latest=staging/"latest.json";latest.write_text(json.dumps(feed(tv_version,code,public_apk,notes),ensure_ascii=False,indent=2),encoding="utf-8")
-    sums=staging/"SHA256SUMS.txt";sums.write_text(hashlib.sha256(public_apk.read_bytes()).hexdigest()+"  "+public_apk.name+"\n",encoding="utf-8")
+    public_phone=staging/("hongguo-phone-"+phone_name+".APK");shutil.copyfile(phone_apk,public_phone)
+    phone_platform=phone_feed(tv_version,phone_name,phone_code,public_phone,phone_notes)
+    latest=staging/"latest.json";latest.write_text(json.dumps(feed(tv_version,code,public_apk,notes,phone_platform),ensure_ascii=False,indent=2),encoding="utf-8")
+    sums=staging/"SHA256SUMS.txt";sums.write_text(hashlib.sha256(public_apk.read_bytes()).hexdigest()+"  "+public_apk.name+"\n"+hashlib.sha256(public_phone.read_bytes()).hexdigest()+"  "+public_phone.name+"\n",encoding="utf-8")
     remote=call("GET","/commits/"+source_commit,secret)
     if remote.get("sha")!=source_commit:raise RuntimeError("正式源码提交尚未推送")
     release = find_release(tag, secret)
@@ -127,10 +164,10 @@ def publish(source_commit):
     if ref_status==200 and ref.get("object",{}).get("sha")!=source_commit:raise RuntimeError("该草稿已有不同源码标签，请检查后再发布")
     if ref_status not in (200, 404):
         raise RuntimeError("无法核对草稿源码标签 HTTP " + str(ref_status))
-    for path in (public_apk,latest,sums):upload(release,path,secret)
+    for path in (public_apk,public_phone,latest,sums):upload(release,path,secret)
     uploaded = call("GET", "/releases/"+str(release["id"]), secret)
     require_draft(uploaded)
-    verified_assets(uploaded, (public_apk, latest, sums))
+    verified_assets(uploaded, (public_apk, public_phone, latest, sums))
     done=call("PATCH","/releases/"+str(release["id"]),secret,data={"draft":False,"make_latest":"true","target_commitish":source_commit,"body":notes,"name":"红果客厅 TV "+tv_version})
     if done.get("draft"):raise RuntimeError("发布未完成")
     print("已发布：",done["html_url"],flush=True)

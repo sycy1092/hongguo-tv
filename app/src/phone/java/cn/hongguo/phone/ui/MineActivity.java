@@ -151,6 +151,7 @@ public class MineActivity extends Activity {
                 : "未登录：可以先随便看；登录后收藏、历史和预约才会同步");
 
         renderAccountRow(loggedIn);
+        renderUpdateRow();
         renderTabs();
         renderTabContent(loggedIn);
     }
@@ -175,6 +176,44 @@ public class MineActivity extends Activity {
             login.setOnClickListener(v -> startActivity(new Intent(this, LoginActivity.class)));
             accountBox.addView(login, new LinearLayout.LayoutParams(-1, -2));
         }
+    }
+
+    /** 「我的」页固定的检查更新入口（不需要登录）。 */
+    private void renderUpdateRow() {
+        TextView check = PhoneUi.button(this, "检查更新", false);
+        check.setOnClickListener(v -> checkUpdate());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = PhoneUi.dp(this, 8);
+        accountBox.addView(check, lp);
+    }
+
+    private void checkUpdate() {
+        status.setText("正在检查更新…");
+        new Thread(() -> {
+            cn.hongguo.tv.update.Updater.Result r = cn.hongguo.tv.update.Updater.checkPhone(this);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                render();
+                showUpdateResult(r);
+            });
+        }, "phone-update").start();
+    }
+
+    private void showUpdateResult(cn.hongguo.tv.update.Updater.Result r) {
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle("检查更新");
+        StringBuilder msg = new StringBuilder(r.message());
+        if (r.ok && r.updateAvailable && r.notes != null && !r.notes.isEmpty()) {
+            msg.append("\n\n").append(r.notes);
+        }
+        b.setMessage(msg.toString());
+        if (r.ok && r.updateAvailable) {
+            b.setPositiveButton("打开下载页", (d, w) -> cn.hongguo.tv.update.Updater.openDownloadPage(this, r.pageUrl));
+        } else {
+            b.setPositiveButton("知道了", null);
+        }
+        b.setNegativeButton("取消", null);
+        b.show();
     }
 
     private void renderTabs() {

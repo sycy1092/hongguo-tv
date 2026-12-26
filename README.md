@@ -5,8 +5,8 @@
 
 | 客户端 | 包名 | 当前版本 | 说明 |
 | --- | --- | --- | --- |
-| 红果客厅 TV | `cn.hongguo.tv` | 1.3.17 | 遥控器操作，横屏大屏 |
-| 果果短剧（手机） | `cn.hongguo.phone` | 0.1.34 | 竖屏触摸 |
+| 红果客厅 TV | `cn.hongguo.tv` | 1.3.18 | 遥控器操作，横屏大屏 |
+| 果果短剧（手机） | `cn.hongguo.phone` | 0.1.35 | 竖屏触摸 |
 
 **[下载 TV 安装包](https://github.com/sycy1092/hongguo-tv/releases/latest)** · [遥控器操作](#遥控器操作) · [问题反馈](https://github.com/sycy1092/hongguo-tv/issues)
 
@@ -61,7 +61,7 @@
 - 历史 / 收藏 / 预约用 5 列紧凑卡片展示，历史带进度条和右上角删除；支持搜索
 - 预约：未上线的一季可以在详情里预约，预约列表在「我的」里同步展示
 - 登录：手机红果 App 扫电视上的二维码即可（二维码有效期内切到别的页面也不会丢），也支持导入登录码；只有账号、历史和收藏都能读取后才保存登录态
-- 更新：账号页「检查更新」读取本仓库 Releases 的 `latest.json`（有多个镜像地址；只做检查 + 打开下载页，不静默安装）
+- 更新：账号页「检查更新」读取本仓库 Releases 的 `latest.json`；手机「我的」页也有「检查更新」（有多个镜像地址；只做检查 + 打开下载页，不静默安装）
 
 ## 遥控器操作
 
@@ -72,8 +72,8 @@
 需要 JDK 11、Gradle 7.5、Android SDK 33（`compileSdk 33`，`minSdk 21`，`targetSdk 33`）。工程使用纯 Java 与系统 View，仅 JNA 是第三方 Java 运行依赖。`keystore.properties` 与签名 keystore 在本机保存，不进仓库（缺失时 release 构建会直接报错，不会静默用 debug 签名）。
 
 ```powershell
-gradle :app:assembleTvRelease        # app/build/outputs/apk/tv/release/hongguo-tv-1.3.17.apk
-gradle :app:assemblePhoneRelease     # app/build/outputs/apk/phone/release/hongguo-phone-0.1.34.apk
+gradle :app:assembleTvRelease        # app/build/outputs/apk/tv/release/hongguo-tv-1.3.18.apk
+gradle :app:assemblePhoneRelease     # app/build/outputs/apk/phone/release/hongguo-phone-0.1.35.apk
 gradle :app:assembleTvDebug          # .qa 包，独立应用 ID 与数据，不碰正式版
 gradle :app:assemblePhoneDebug
 ```
@@ -102,6 +102,6 @@ gradle :app:testPhoneDebugUnitTest
 python tools/publish.py --source-commit <已推送的40位源码提交>
 ```
 
-TV Release 标签为 `v<版本号>`（当前 `v1.3.17`），安装资产使用 `hongguo-tv-<版本号>.APK`。发布器先上传草稿并核对资产大小和 SHA-256，再公开。已公开版本不替换资产；发现修复应递增版本号。更新清单只发布本仓库的 `platforms.android-tv` 与 TV 版本。手机版目前没有更新检查入口，单独出包安装。
+TV Release 标签为 `v<版本号>`（当前 `v1.3.18`），安装资产使用 `hongguo-tv-<版本号>.APK`。发布器先上传草稿并核对资产大小和 SHA-256，再公开。已公开版本不替换资产；发现修复应递增版本号。更新清单只发布本仓库的 `platforms.android-tv` 与 TV 版本。手机版在「我的」页有「检查更新」，读同一个 `latest.json` 的 `platforms.android-phone`（只打开下载页，不静默安装）。
 
 更早的版本记录见 [docs/release-notes.md](docs/release-notes.md)。
