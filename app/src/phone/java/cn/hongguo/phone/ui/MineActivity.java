@@ -87,6 +87,8 @@ public class MineActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        // 从「允许安装未知应用」设置页回来后继续调起安装器。
+        if (updateHandoff.resume(this) != null) render();
         account = Account.load(this);
         library.observe(refresh);
         if (account.loggedIn()) library.sync(true);
@@ -199,21 +201,96 @@ public class MineActivity extends Activity {
         }, "phone-update").start();
     }
 
+    private final cn.hongguo.tv.update.ApkInstaller.Handoff updateHandoff =
+            new cn.hongguo.tv.update.ApkInstaller.Handoff();
+
     private void showUpdateResult(cn.hongguo.tv.update.Updater.Result r) {
         AlertDialog.Builder b = new AlertDialog.Builder(this);
         b.setTitle("检查更新");
-        StringBuilder msg = new StringBuilder(r.message());
-        if (r.ok && r.updateAvailable && r.notes != null && !r.notes.isEmpty()) {
-            msg.append("\n\n").append(r.notes);
-        }
-        b.setMessage(msg.toString());
         if (r.ok && r.updateAvailable) {
-            b.setPositiveButton("打开下载页", (d, w) -> cn.hongguo.tv.update.Updater.openDownloadPage(this, r.pageUrl));
+            StringBuilder msg = new StringBuilder(r.message());
+            if (r.notes != null && !r.notes.isEmpty()) msg.append("\n\n").append(r.notes);
+            if (r.size > 0) msg.append("\n\n安装包 ").append(r.size / 1024 / 1024).append("MB");
+            b.setMessage(msg.toString());
+            b.setPositiveButton("下载并安装", (d, w) -> downloadAndInstall(r));
+            b.setNeutralButton("用浏览器下载", (d, w) -> cn.hongguo.tv.update.Updater.openDownloadPage(this, r.pageUrl));
+            b.setNegativeButton("稍后", null);
         } else {
+            b.setMessage(r.message());
             b.setPositiveButton("知道了", null);
+            b.setNegativeButton("取消", null);
         }
-        b.setNegativeButton("取消", null);
         b.show();
+    }
+
+    /** 手机版也走应用内直接下载：下到 cache/updates，校验 sha256 后交给系统安装器。 */
+    private void downloadAndInstall(cn.hongguo.tv.update.Updater.Result r) {
+        if (r.apkUrl == null || r.apkUrl.isEmpty()) {
+            status.setText("更新信息里没有安装包地址");
+            return;
+        }
+        java.io.File dir = new java.io.File(getCacheDir(), "updates");
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            status.setText("无法创建下载目录");
+            return;
+        }
+        final java.io.File dst = new java.io.File(dir, "hongguo-phone-" + r.latest + ".apk");
+        if (dst.isFile() && dst.length() == r.size && sha256Matches(dst, r.sha256)) {
+            startInstall(dst, r.latest);
+            return;
+        }
+        final android.app.ProgressDialog pd = new android.app.ProgressDialog(this);
+        pd.setTitle("下载更新 " + r.latest);
+        pd.setMessage("准备中…");
+        pd.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);
+        pd.setMax(100);
+        pd.setCancelable(false);
+        pd.show();
+        new Thread(() -> cn.hongguo.tv.update.ApkInstaller.download(
+                r.apkUrl, r.sha256, r.size, dst,
+                new cn.hongguo.tv.update.ApkInstaller.Progress() {
+                    @Override public void onProgress(int pct, long done, long total) {
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            pd.setProgress(pct);
+                            pd.setMessage(pct + "%  " + (done / 1024 / 1024) + " / " + (total / 1024 / 1024) + " MB");
+                        });
+                    }
+
+                    @Override public void onError(String message) {
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            pd.dismiss();
+                            status.setText(message);
+                        });
+                    }
+
+                    @Override public void onDone(java.io.File apk) {
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            pd.dismiss();
+                            status.setText("下载完成，正在安装…");
+                            startInstall(apk, r.latest);
+                        });
+                    }
+                }), "phone-update-download").start();
+    }
+
+    private void startInstall(java.io.File apk, String version) {
+        cn.hongguo.tv.update.ApkInstaller.InstallResult result = updateHandoff.start(this, apk, version);
+        if (result == cn.hongguo.tv.update.ApkInstaller.InstallResult.FAILED) {
+            status.setText("安装包与当前应用不匹配，或系统安装器不可用。");
+        } else if (result == cn.hongguo.tv.update.ApkInstaller.InstallResult.REQUESTED_PERMISSION) {
+            status.setText("请在系统设置里允许本应用安装未知应用，返回后继续安装");
+        }
+    }
+
+    private static boolean sha256Matches(java.io.File f, String expect) {
+        try {
+            return expect.equalsIgnoreCase(cn.hongguo.tv.update.ApkInstaller.sha256(f));
+        } catch (Throwable e) {
+            return false;
+        }
     }
 
     private void renderTabs() {

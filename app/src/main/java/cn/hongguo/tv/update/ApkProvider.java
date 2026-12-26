@@ -43,7 +43,7 @@ public final class ApkProvider extends ContentProvider {
     private File updateApk(Uri uri) throws FileNotFoundException {
         String name = uri.getLastPathSegment();
         if (getContext() == null || uri.getPathSegments().size() != 1 || name == null
-                || !name.matches("hongguo-tv-[0-9]{1,9}[.][0-9]{1,9}[.][0-9]{1,9}[.]apk")) {
+                || !name.matches("hongguo-(tv|phone)-[0-9]{1,9}[.][0-9]{1,9}[.][0-9]{1,9}[.]apk")) {
             throw new FileNotFoundException("invalid update package name");
         }
         File dir = new File(getContext().getCacheDir(), "updates");
