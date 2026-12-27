@@ -134,7 +134,8 @@ public class RankingsActivity extends Activity {
         content.removeAllViews();
         loader.execute(() -> {
             try {
-                List<Api.Series> rows = api.rank(cat, brd, 50);
+                // 推荐页已预热默认榜时这里直接命中缓存；其它榜单照常现拉并缓存 15 分钟。
+                List<Api.Series> rows = RankingsCache.fetch(api, cat, brd);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed() || request != generation) return;
                     items.clear();

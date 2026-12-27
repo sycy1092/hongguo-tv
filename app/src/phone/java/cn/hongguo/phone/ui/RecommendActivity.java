@@ -43,7 +43,9 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
 
     private static final String TAG = "HgRecommend";
     /** 预缓存窗口：始终铺满当前位置之后的这么多条推荐。 */
-    private static final int PREFETCH_WINDOW = 1;
+    private static final int PREFETCH_WINDOW = 3;
+    /** 推荐流数据至少提前备好后面几条，不够就继续拉下一页。 */
+    private static final int PREFETCH_ITEMS = 4;
 
     private final List<Api.Series> items = new ArrayList<>();
     private final Map<String, List<Integer>> episodeNums = new ConcurrentHashMap<>();
@@ -71,6 +73,8 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
     private int position = -1;
     /** 推荐流里正在播的这一集的集号（0 = 还不知道）。 */
     private volatile int playingNum;
+    /** 正在播的这一集在当前剧分集列表里的下标（预取下一集用，-1 = 还不知道）。 */
+    private volatile int playingIndexInDrama = -1;
     /** 已经跳去播放页，回来时不要自动重播这条。 */
     private boolean handedOff;
     /** 用户单击暂停过；回到推荐页时保持暂停。 */
@@ -88,6 +92,11 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         cache = new MediaCache(this);
         preparer = new EpisodePreparer(cache);
         prefetcher = new EpisodePrefetcher(api, cache, preparer);
+        try {
+            File diagDir = getExternalFilesDir(null);
+            cn.hongguo.tv.util.DiagLog.init(diagDir != null ? diagDir : getFilesDir());
+        } catch (Exception ignored) {
+        }
         speed = getSharedPreferences("hg_phone_prefs", MODE_PRIVATE).getFloat("speed", 1f);
         qualityCap = getSharedPreferences("hg_phone_prefs", MODE_PRIVATE)
                 .getInt("quality", PhoneTracks.DEFAULT_CAP);
@@ -293,14 +302,18 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
                         }
                     }
                     items.addAll(batch);
-                    if (position >= 0) prefetchAhead(position);
+                    if (position >= 0) prefetchAheadAsync(position);
                     if (position < 0) {
                         if (items.isEmpty()) {
                             statusView.setText("推荐暂时没有内容");
                             return;
                         }
                         play(0);
+                        // 推荐流起来后顺手把排行榜默认榜（系列剧·推荐）预热到内存，打开排行页不用等。
+                        ui.postDelayed(this::warmRankings, 1500);
                     }
+                    // 数据也预取：后面不够 PREFETCH_ITEMS 条就继续拉下一页。
+                    if (hasMore && items.size() < position + 1 + PREFETCH_ITEMS) loadPage();
                 });
             } catch (Exception error) {
                 Log.w(TAG, "推荐流加载失败", error);
@@ -314,7 +327,7 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
 
     private void next() {
         if (position + 1 < items.size()) {
-            if (position + 3 >= items.size()) loadPage();
+            if (items.size() < position + 1 + PREFETCH_ITEMS) loadPage();
             play(position + 1);
             return;
         }
@@ -450,6 +463,7 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         position = index;
         final Api.Series series = items.get(index);
         playingNum = 0;
+        playingIndexInDrama = -1;
         handedOff = false;
         pausedByTap = false;
         descExpanded = false;
@@ -472,6 +486,7 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
                 int wanted = new PlayProgress(this).episode(series.seriesId);
                 int target = Math.max(0, Math.min(wanted <= 0 ? 0 : wanted - 1, vids.size() - 1));
                 String vid = vids.get(target);
+                playingIndexInDrama = target;
                 List<Integer> nums = episodeNums.get(series.seriesId);
                 int targetNum = nums != null && target < nums.size() ? nums.get(target)
                         : (wanted > 0 ? wanted : target + 1);
@@ -530,12 +545,16 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         }, "recommend-play").start();
     }
 
+    /** 预取规划会拉分集列表（网络），统一放后台线程，别占 UI 线程。 */
+    private void prefetchAheadAsync(final int index) {
+        new Thread(() -> prefetchAhead(index), "recommend-prefetch-plan").start();
+    }
+
     /**
-     * 预缓存：以当前位置为准，往后铺满 PREFETCH_WINDOW 条推荐的首集。
-     * 每滑一条，窗口跟着往前挪一条并补下新的那一条；条目不够就先拉下一页。
+     * 预缓存：以当前位置为准，往后铺满 PREFETCH_WINDOW 条推荐的首集；
+     * 另外把当前这部剧的下一集也预取好，推荐视频播完自动进播放页时直接命中缓存。
      */
     private void prefetchAhead(int index) {
-        if (hasMore && items.size() < index + 1 + PREFETCH_WINDOW) loadPage();
         List<String> vids = new ArrayList<>();
         for (int i = index + 1; i <= index + PREFETCH_WINDOW && i < items.size(); i++) {
             Api.Series series = items.get(i);
@@ -548,7 +567,17 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
             if (list != null && !list.isEmpty()) {
                 int wanted = new PlayProgress(this).episode(series.seriesId);
                 int target = Math.max(0, Math.min(wanted <= 0 ? 0 : wanted - 1, list.size() - 1));
-                vids.add(list.get(target));
+                String nextVid = list.get(target);
+                if (!vids.contains(nextVid)) vids.add(nextVid);
+            }
+        }
+        // 当前剧的下一集（播完自动进播放页要用的那条）。
+        if (index >= 0 && index < items.size()) {
+            int at = playingIndexInDrama;
+            List<String> currentVids = episodeVids.get(items.get(index).seriesId);
+            if (at >= 0 && currentVids != null && at + 1 < currentVids.size()) {
+                String nextVid = currentVids.get(at + 1);
+                if (!vids.contains(nextVid)) vids.add(nextVid);
             }
         }
         if (cn.hongguo.tv.BuildConfig.DEBUG) {
@@ -561,6 +590,13 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         }
         if (!vids.isEmpty()) prefetcher.start(vids, qualityCap);
     }
+
+    /** 推荐页加载完后，后台预热排行榜默认榜（系列剧 · 推荐）。 */
+    private void warmRankings() {
+        Api useApi = api;
+        if (useApi != null) RankingsCache.prefetch(useApi, "series", "recommend");
+    }
+
     private void loadEpisodes(Api.Series series) throws Exception {
         if (episodeVids.containsKey(series.seriesId)) return;
         JSONArray raw = Api.parseEpisodes(api.episodes(series.seriesId), series.seriesId);

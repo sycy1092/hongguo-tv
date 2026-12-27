@@ -23,6 +23,11 @@ final class PhoneTracks {
     /** 默认上限：1080p。用户选了更低画质就按选择的档位取。 */
     static final int DEFAULT_CAP = 1080;
 
+    /** 预取时解析过的轨道：前台播放同一集时直接复用，不用再打一次取流接口。 */
+    private static final long TRACK_TTL_MS = 15 * 60_000L;
+    private static final int TRACK_MAX = 32;
+    private static final Map<String, Remembered> REMEMBERED = new java.util.concurrent.ConcurrentHashMap<>();
+
     private PhoneTracks() {}
 
     static final class Unavailable extends IOException {
@@ -31,8 +36,44 @@ final class PhoneTracks {
         }
     }
 
+    /** 预取线程拿到轨道后记下来，等前台播放同一集时直接复用。 */
+    static void remember(String vid, TrackPicker.Track track, int cap) {
+        if (vid == null || vid.isEmpty() || track == null) return;
+        long now = System.currentTimeMillis();
+        if (REMEMBERED.size() >= TRACK_MAX) {
+            for (Map.Entry<String, Remembered> entry : REMEMBERED.entrySet()) {
+                if (now - entry.getValue().at > TRACK_TTL_MS) REMEMBERED.remove(entry.getKey());
+            }
+            while (REMEMBERED.size() >= TRACK_MAX && !REMEMBERED.isEmpty()) {
+                String oldestKey = null;
+                long oldestAt = Long.MAX_VALUE;
+                for (Map.Entry<String, Remembered> entry : REMEMBERED.entrySet()) {
+                    if (entry.getValue().at < oldestAt) {
+                        oldestAt = entry.getValue().at;
+                        oldestKey = entry.getKey();
+                    }
+                }
+                if (oldestKey == null) break;
+                REMEMBERED.remove(oldestKey);
+            }
+        }
+        REMEMBERED.put(vid, new Remembered(track, cap, now));
+    }
+
+    private static TrackPicker.Track takeRemembered(String vid, int cap) {
+        if (vid == null || vid.isEmpty()) return null;
+        Remembered remembered = REMEMBERED.get(vid);
+        if (remembered == null) return null;
+        if (System.currentTimeMillis() - remembered.at > TRACK_TTL_MS || remembered.cap != cap) return null;
+        if (!REMEMBERED.remove(vid, remembered)) return null;
+        return remembered.track;
+    }
+
     /** 按清晰度上限取一档可解码轨道（竖版片源按短边算清晰度）。 */
     static TrackPicker.Track pick(Api api, String vid, int cap) throws IOException {
+        // 预取线程已经解析过轨道：直接复用（缓存文件已就绪时连地址都不需要）。
+        TrackPicker.Track remembered = takeRemembered(vid, cap);
+        if (remembered != null) return remembered;
         // 22-24 点上游常返回「200 空包」：退避重试几次再判失败，别让自动连播直接卡住。
         IOException last = null;
         for (int attempt = 0; attempt < 3; attempt++) {
@@ -114,5 +155,17 @@ final class PhoneTracks {
         List<TrackPicker.Track> tracks = new ArrayList<>(byDefinition.values());
         Collections.sort(tracks, (left, right) -> Integer.compare(shortSide(right), shortSide(left)));
         return tracks;
+    }
+
+    private static final class Remembered {
+        final TrackPicker.Track track;
+        final int cap;
+        final long at;
+
+        Remembered(TrackPicker.Track track, int cap, long at) {
+            this.track = track;
+            this.cap = cap;
+            this.at = at;
+        }
     }
 }

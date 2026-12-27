@@ -64,6 +64,8 @@ final class EpisodePrefetcher {
                 try {
                     cn.hongguo.tv.util.DiagLog.log("prefetch-pick", "vid=" + vid);
                     TrackPicker.Track track = PhoneTracks.pick(api, vid, cap);
+                    // 前台播放同一集时直接复用这条轨道，滑过去不用再请求一次取流。
+                    PhoneTracks.remember(vid, track, cap);
                     if (run != generation || Thread.currentThread().isInterrupted()) return;
                     if (cache.has(vid, track.definition)) continue;
                     PreparationCancellation token = new PreparationCancellation();
