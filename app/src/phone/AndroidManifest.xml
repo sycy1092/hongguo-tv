@@ -13,12 +13,12 @@
         android:theme="@style/PhoneTheme"
         tools:replace="android:theme">
 
-        <!-- 发现页做首页：推荐流先隐藏，避免一进就自动连续取流触发限流。 -->
+        <!-- 推荐流恢复做首页：取流已用 7.4.7.32 契约、预取只备下一集、host 轮换。 -->
         <activity
-            android:name="cn.hongguo.phone.ui.DiscoverActivity"
+            android:name="cn.hongguo.phone.ui.RecommendActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:screenOrientation="portrait">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -27,10 +27,10 @@
         </activity>
 
         <activity
-            android:name="cn.hongguo.phone.ui.RecommendActivity"
+            android:name="cn.hongguo.phone.ui.DiscoverActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
             android:screenOrientation="portrait" />
         <activity
             android:name="cn.hongguo.phone.ui.RankingsActivity"

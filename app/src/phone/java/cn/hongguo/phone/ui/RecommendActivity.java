@@ -43,7 +43,7 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
 
     private static final String TAG = "HgRecommend";
     /** 预缓存窗口：始终铺满当前位置之后的这么多条推荐。 */
-    private static final int PREFETCH_WINDOW = 5;
+    private static final int PREFETCH_WINDOW = 1;
 
     private final List<Api.Series> items = new ArrayList<>();
     private final Map<String, List<Integer>> episodeNums = new LinkedHashMap<>();
