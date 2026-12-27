@@ -32,6 +32,8 @@ public final class Api {
 
     private static final String TAG = "HgApi";
     private static final String HOST = "https://api5-normal-sinfonlinea.fqnovel.com";
+    /** 取流 host 轮换时覆盖 url() 用哪个 host（null = 默认 HOST）。 */
+    private static final ThreadLocal<String> HOST_OVERRIDE = new ThreadLocal<>();
     private static final String PREFS = "hg_device";
     private static final String K_IID = "iid";
     private static final String K_CDID = "cdid";
@@ -213,7 +215,8 @@ public final class Api {
             q.put("manifest_version_code", version == null ? "74332" : version);
         }
         q.put("_rticket", String.valueOf(System.currentTimeMillis()));
-        StringBuilder sb = new StringBuilder(HOST).append(path).append('?');
+        String baseHost = HOST_OVERRIDE.get();
+        StringBuilder sb = new StringBuilder(baseHost == null ? HOST : baseHost).append(path).append('?');
         boolean first = true;
         for (Map.Entry<String, String> e : q.entrySet()) {
             if (!first) {
@@ -1171,8 +1174,33 @@ public final class Api {
      * 换成已注册身份后立刻回 5 档（360p~1080p，全 bytevc1）。
      */
     public JSONObject videoModel(String vid) throws IOException {
-        JSONObject result = oldModelRoutes(vid);
-        if (result != null) return result;
+        // 上游 PlaybackRouteHealth 的思路：某个 host 取流失败/空包就冷却（60s 起翻倍，最长 30 分钟），
+        // 后续优先试别的 host；一次成功就清零该 host 的记录。不再对着同一个被限流的 host 原地重试。
+        IOException lastHostError = null;
+        for (String host : PlaybackHosts.order()) {
+            HOST_OVERRIDE.set(host);
+            try {
+                JSONObject result = oldModelRoutes(vid);
+                if (result != null) {
+                    PlaybackHosts.success(host);
+                    return result;
+                }
+                PlaybackHosts.failure(host);
+                cn.hongguo.tv.util.DiagLog.log("host-fail", "host=" + host);
+            } catch (IOException hostError) {
+                lastHostError = hostError;
+                PlaybackHosts.failure(host);
+                cn.hongguo.tv.util.DiagLog.log("host-error", "host=" + host + " err=" + hostError.getMessage());
+            } finally {
+                HOST_OVERRIDE.remove();
+            }
+        }
+        JSONObject result = null;
+        if (lastHostError != null && lastHostError.getMessage() != null
+                && (lastHostError.getMessage().contains("登录态已失效")
+                || lastHostError.getMessage().contains("播放暂时受限"))) {
+            throw lastHostError;
+        }
         // 旧路由全是 200 空包：常见原因是账号登录时用的是随包设备身份，而后来 V5 注册的新设备
         // 身份被优先带上了（登录态和本机设备对不上）。换回随包身份再试一次取流；成功就记住，
         // 以后所有请求都用随包身份（别再让新注册的 device id 把登录态冲掉）。

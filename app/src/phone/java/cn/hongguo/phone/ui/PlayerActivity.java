@@ -1866,7 +1866,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private void startPrefetch() {
         if (prefetcher == null) return;
         List<String> ahead = new ArrayList<>();
-        for (int i = index + 1; i < episodes.size() && ahead.size() < 5; i++) {
+        // 对齐上游：只预取「下一集」，不再每次对后面 5 集都重新取流（请求量是之前被限流的诱因）。
+        for (int i = index + 1; i < episodes.size() && ahead.size() < 1; i++) {
             ahead.add(episodes.get(i).vid);
         }
         cn.hongguo.tv.util.DiagLog.log("prefetch-request", "count=" + ahead.size() + " from=" + index);
