@@ -36,8 +36,8 @@ public final class DeviceRegistration {
     private static final String TAG = "HgV5Register";
     private static final String REGISTER_URL = "https://log.snssdk.com/service/2/device_register/";
     private static final String PREFS = "hg_v5_device";
-    private static final int VERSION_CODE = 73932;
-    private static final String VERSION_NAME = "7.3.9.32";
+    private static final int VERSION_CODE = 74732;
+    private static final String VERSION_NAME = "7.4.7.32";
     private static final SecureRandom RANDOM = new SecureRandom();
 
     public static final class Identity {

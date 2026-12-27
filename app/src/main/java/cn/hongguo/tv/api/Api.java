@@ -52,7 +52,7 @@ public final class Api {
 
     /** 与 PC 端一致的 UA：服务端会校验 UA 里的机型与 device_type 自洽。 */
     private static final String UA =
-            "com.phoenix.read/73932 (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; "
+            "com.phoenix.read/74732 (Linux; U; Android 15; zh_CN_#Hans; V2364A; "
                     + "Build/V417IR;tt-ok/3.12.13.20)";
 
     private final RequestSigner signer;
@@ -146,13 +146,13 @@ public final class Api {
         Map<String, String> q = new LinkedHashMap<>();
         q.put("aid", "8662");
         q.put("app_name", "novelread");
-        q.put("version_code", "74332");
-        q.put("version_name", "7.4.3.32");
+        q.put("version_code", "74732");
+        q.put("version_name", "7.4.7.32");
         q.put("channel", "vivo_8662_64");
         q.put("device_platform", "android");
-        q.put("device_type", "PGT-AN10");
-        q.put("os_version", "12");
-        q.put("update_version_code", "74332");
+        q.put("device_type", "V2364A");
+        q.put("os_version", "15");
+        q.put("update_version_code", "74732");
         q.put("iid", currentIid());
         q.put("cdid", currentCdid());
         q.put("device_id", currentDeviceId());
@@ -165,8 +165,8 @@ public final class Api {
         h.put("accept", "application/json");
         // The desktop client always sends these two; without them the player
         // model routes answer HTTP 200 with a zero-byte body on this account.
-        h.put("x-tt-store-region", "cn");
-        h.put("x-tt-store-region-src", "did");
+        h.put("x-tt-store-region", "cn-sc");
+        h.put("x-tt-store-region-src", "uid");
         h.put("passport-sdk-version", "5051452");
         cn.hongguo.tv.account.Account account = cn.hongguo.tv.account.Account.load(context);
         if (!account.cookie.isEmpty()) h.put("cookie", account.cookie);
@@ -174,6 +174,57 @@ public final class Api {
         if (json) {
             h.put("content-type", "application/json; charset=utf-8");
         }
+        return h;
+    }
+
+    /** 官方 7.4.7.32 的播放模型请求路径（TV/手机共用）。 */
+    private static boolean isPlaybackModelPath(String path) {
+        return path.equals("/novel/player/multi_video_model/player/v1")
+                || path.equals("/novel/player/video_model/v1/")
+                || path.startsWith("/novel/player/multi_video_model/");
+    }
+
+    /** 播放模型的 cookie：把 install_id 换成当前安装的 iid（官方 App 的行为）。 */
+    private static String playbackCookie(String accountCookie, String installId) {
+        StringBuilder out = new StringBuilder();
+        if (accountCookie != null && !accountCookie.isEmpty()) {
+            for (String part : accountCookie.split(";")) {
+                String one = part.trim();
+                if (one.isEmpty()) continue;
+                int equals = one.indexOf('=');
+                String name = equals < 0 ? one : one.substring(0, equals).trim();
+                if ("install_id".equalsIgnoreCase(name)) continue;
+                if (out.length() > 0) out.append("; ");
+                out.append(one);
+            }
+        }
+        if (installId != null && !installId.isEmpty()) {
+            if (out.length() > 0) out.append("; ");
+            out.append("install_id=").append(installId);
+        }
+        return out.toString();
+    }
+
+    /** 官方 7.4.7.32 的取流请求头（上游 3c45b67 / 桌面版 a81e982 同款）。 */
+    private Map<String, String> playbackHeaders() {
+        long now = System.currentTimeMillis();
+        Map<String, String> h = headers(true);
+        String cookie = playbackCookie(h.get("cookie"), currentIid());
+        if (!cookie.isEmpty()) h.put("cookie", cookie); else h.remove("cookie");
+        h.put("user-agent", UA);
+        h.put("accept-encoding", "gzip");
+        h.put("accept", "application/json; charset=utf-8,application/x-protobuf");
+        h.put("content-type", "application/json; charset=utf-8");
+        h.put("x-xs-from-web", "0");
+        h.put("x-ss-req-ticket", String.valueOf(now));
+        int random = java.util.concurrent.ThreadLocalRandom.current().nextInt(100000000, 1000000000);
+        h.put("x-reading-request", now + "-" + random);
+        h.put("x-vc-bdturing-sdk-version", "4.0.3.cn");
+        h.put("lc", "101");
+        h.put("sdk-version", "2");
+        h.put("passport-sdk-version", "5051452");
+        h.put("x-tt-store-region", "cn-sc");
+        h.put("x-tt-store-region-src", "uid");
         return h;
     }
 
@@ -189,7 +240,7 @@ public final class Api {
         if (extra != null) q.putAll(extra);
         if (needsManifestVersion(path) && q.get("manifest_version_code") == null) {
             String version = q.get("version_code");
-            q.put("manifest_version_code", version == null ? "74332" : version);
+            q.put("manifest_version_code", version == null ? "74732" : version);
         }
         // 不用 Map.getOrDefault / stream / String.join：这三个都是 API 24+，
         // 而 Android 5.1 的盒子（API 22）上会 NoSuchMethodError。
@@ -212,7 +263,7 @@ public final class Api {
             // 只要求非空）。覆盖 /novel/player/ 与 /reading/bookapi/video_tab/
             // 两条真实取流路由，其他接口保持原契约。
             String version = q.get("version_code");
-            q.put("manifest_version_code", version == null ? "74332" : version);
+            q.put("manifest_version_code", version == null ? "74732" : version);
         }
         q.put("_rticket", String.valueOf(System.currentTimeMillis()));
         String baseHost = HOST_OVERRIDE.get();
@@ -312,7 +363,7 @@ public final class Api {
     }
 
     private JSONObject post(String path, String jsonBody) throws IOException {
-        Map<String,String> requestHeaders = headers(true);
+        Map<String,String> requestHeaders = isPlaybackModelPath(path) ? playbackHeaders() : headers(true);
         byte[] bytes = jsonBody.getBytes("UTF-8");
         if (path.startsWith("/novel/player/")) {
             try {

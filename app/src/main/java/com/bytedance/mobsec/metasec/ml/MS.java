@@ -21,8 +21,8 @@ public class MS extends ms.bd.c.a4.a {
     public static byte[] sCert;
 
     /** op 16777233 要的版本号字符串。 */
-    public static String sVersion = "7.4.3.32";
-    public static int sVersionCode = 74332;
+    public static String sVersion = "7.4.7.32";
+    public static int sVersionCode = 74732;
     public static android.content.Context sContext;
 
     /** HTTP manager handle reported by the SDK; required by the security call. */

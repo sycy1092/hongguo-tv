@@ -124,8 +124,8 @@ public final class RequestSigner {
         Uri uri=Uri.parse(url);
         String version=uri.getQueryParameter("version_name");
         String code=uri.getQueryParameter("version_code");
-        MS.sVersion=version==null?"7.4.3.32":version;
-        try{MS.sVersionCode=code==null?74332:Integer.parseInt(code);}catch(NumberFormatException error){MS.sVersionCode=74332;}
+        MS.sVersion=version==null?"7.4.7.32":version;
+        try{MS.sVersionCode=code==null?74732:Integer.parseInt(code);}catch(NumberFormatException error){MS.sVersionCode=74732;}
         if(!loaded){
             File library=new File(ctx.getApplicationInfo().nativeLibraryDir,"libhongguo_signer.so");
             // Device capabilities can list both ARM ABIs. Only the current process

@@ -138,6 +138,11 @@ public final class Http {
 
             int code = conn.getResponseCode();
             InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String encoding = conn.getContentEncoding();
+            if (in != null && encoding != null
+                    && encoding.toLowerCase(java.util.Locale.ROOT).contains("gzip")) {
+                in = new java.util.zip.GZIPInputStream(in);
+            }
             String text = in == null ? "" : readAll(in);
             if (code >= 400) {
                 Log.w(TAG, method + " HTTP=" + code + " responseBytes=" + text.length());
