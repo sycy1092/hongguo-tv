@@ -22,9 +22,9 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import cn.hongguo.tv.api.Api;
 import cn.hongguo.tv.cache.MediaCache;
@@ -46,8 +46,8 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
     private static final int PREFETCH_WINDOW = 1;
 
     private final List<Api.Series> items = new ArrayList<>();
-    private final Map<String, List<Integer>> episodeNums = new LinkedHashMap<>();
-    private final Map<String, List<String>> episodeVids = new LinkedHashMap<>();
+    private final Map<String, List<Integer>> episodeNums = new ConcurrentHashMap<>();
+    private final Map<String, List<String>> episodeVids = new ConcurrentHashMap<>();
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Api api;
@@ -62,10 +62,19 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
     private boolean surfaceReady;
     private File pendingFile;
     private MediaPlayer player;
-    private TextView titleView, statusView, hintView, speedBtn;
+    private TextView titleView, statusView, speedBtn;
+    private LinearLayout chipsRow;
+    private TextView descView, expandView, watchBtn;
+    private boolean descExpanded;
     private static final float[] SPEEDS = {0.75f, 1f, 1.25f, 1.5f, 2f, 3f};
     private float speed = 1f;
     private int position = -1;
+    /** 推荐流里正在播的这一集的集号（0 = 还不知道）。 */
+    private volatile int playingNum;
+    /** 已经跳去播放页，回来时不要自动重播这条。 */
+    private boolean handedOff;
+    /** 用户单击暂停过；回到推荐页时保持暂停。 */
+    private boolean pausedByTap;
     private String session = "";
     private int offset;
     private boolean hasMore = true;
@@ -116,18 +125,6 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         top.addView(speedBtn, speedLp);
         box.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
-        // 剧名压在画面上（底部渐变区域），不占头部空间。
-        titleView = PhoneUi.title(this, "", 16);
-        titleView.setMaxLines(1);
-        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        titleView.setTextColor(0xFFFFFFFF);
-        titleView.setShadowLayer(6f, 0f, 2f, 0xCC000000);
-        titleView.setPadding(PhoneUi.dp(this, 16), 0, PhoneUi.dp(this, 16), 0);
-        titleView.setOnClickListener(v -> openInfo());
-        FrameLayout.LayoutParams titleLp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        titleLp.bottomMargin = PhoneUi.dp(this, 28);
-        box.addView(titleView, titleLp);
-
         // 底部不再放手势提示条，画面保持干净。
 
         box.setOnTouchListener(new View.OnTouchListener() {
@@ -149,7 +146,8 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
                             if (dy < 0) next();
                             else previous();
                         } else if (System.currentTimeMillis() - downAt < 300) {
-                            preview();
+                            // 单击只暂停/继续，不再跳播放页（上下滑时误触太频繁）。
+                            togglePlayPause();
                         }
                         return true;
                 }
@@ -157,11 +155,78 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
             }
         });
 
+        // 画面下方的信息区（对齐官方推荐页）：标题 ›、分类标签、第N集|简介、观看完整漫剧按钮。
+        LinearLayout panel = PhoneUi.column(this);
+        panel.setBackgroundColor(Color.BLACK);
+        panel.setPadding(PhoneUi.dp(this, 16), PhoneUi.dp(this, 10),
+                PhoneUi.dp(this, 16), PhoneUi.dp(this, 10));
+
+        titleView = PhoneUi.title(this, "", 19);
+        titleView.setMaxLines(1);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleView.setTextColor(0xFFFFFFFF);
+        titleView.setOnClickListener(v -> openInfo());
+        panel.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
+
+        chipsRow = PhoneUi.row(this);
+        LinearLayout.LayoutParams chipsLp = new LinearLayout.LayoutParams(-1, -2);
+        chipsLp.topMargin = PhoneUi.dp(this, 8);
+        panel.addView(chipsRow, chipsLp);
+
+        LinearLayout descRow = PhoneUi.row(this);
+        descRow.setGravity(Gravity.TOP);
+        LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(-1, -2);
+        descLp.topMargin = PhoneUi.dp(this, 8);
+        descView = PhoneUi.text(this, "", 13, 0xFFB8BCC4);
+        descView.setMaxLines(2);
+        descView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        descView.setLineSpacing(0f, 1.15f);
+        descRow.addView(descView, new LinearLayout.LayoutParams(0, -2, 1));
+        expandView = PhoneUi.text(this, "展开", 13, 0xFFEAC58B);
+        expandView.setPadding(PhoneUi.dp(this, 8), 0, 0, 0);
+        expandView.setOnClickListener(v -> toggleDesc());
+        descRow.addView(expandView, new LinearLayout.LayoutParams(-2, -2));
+        panel.addView(descRow, descLp);
+
+        watchBtn = PhoneUi.text(this, "▶ 观看完整漫剧", 15, 0xFFFFFFFF);
+        watchBtn.setGravity(Gravity.CENTER);
+        watchBtn.setPadding(PhoneUi.dp(this, 12), PhoneUi.dp(this, 12),
+                PhoneUi.dp(this, 12), PhoneUi.dp(this, 12));
+        watchBtn.setBackground(PhoneUi.rounded(0xFF1D2026, 12, 0x33FFFFFF, this));
+        watchBtn.setOnClickListener(v -> watchFull());
+        LinearLayout.LayoutParams watchLp = new LinearLayout.LayoutParams(-1, -2);
+        watchLp.topMargin = PhoneUi.dp(this, 12);
+        panel.addView(watchBtn, watchLp);
+
         LinearLayout root = PhoneUi.column(this);
         root.setBackgroundColor(Color.BLACK);
         root.addView(box, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(panel, new LinearLayout.LayoutParams(-1, -2));
         root.addView(PhoneNav.bar(this, PhoneNav.RECOMMEND), new LinearLayout.LayoutParams(-1, -2));
         setContentView(root);
+    }
+
+    /** 单击画面：暂停/继续，不离开推荐流。 */
+    private void togglePlayPause() {
+        MediaPlayer mp = player;
+        if (mp == null) return;
+        try {
+            if (mp.isPlaying()) {
+                mp.pause();
+                pausedByTap = true;
+            } else if (pendingFile != null) {
+                mp.start();
+                pausedByTap = false;
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void toggleDesc() {
+        descExpanded = !descExpanded;
+        descView.setMaxLines(descExpanded ? 8 : 2);
+        descView.setEllipsize(descExpanded ? null : android.text.TextUtils.TruncateAt.END);
+        expandView.setText(descExpanded ? "收起" : "展开");
     }
 
     /** 按视频宽高比在容器里留黑边居中（适应），横竖版都不拉伸。 */
@@ -292,15 +357,87 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         return String.valueOf(value).replace(".0", "") + "×";
     }
 
-    private void preview() {
-        Api.Series series = currentSeries();
-        if (series != null) PhonePlay.open(this, api, series, message -> { });
+    /** 标题与分类标签（切到一条就刷新）。 */
+    private void bindSeries(Api.Series series) {
+        titleView.setText(series.title == null || series.title.isEmpty() ? "" : series.title + " ›");
+        titleView.setVisibility(series.title == null || series.title.isEmpty() ? View.GONE : View.VISIBLE);
+        chipsRow.removeAllViews();
+        String category = series.category == null ? "" : series.category.trim();
+        String[] tags = category.isEmpty() ? new String[0] : category.split("\\s*[·/|,，]\\s*");
+        for (String tag : tags) {
+            if (tag == null || tag.isEmpty()) continue;
+            TextView chip = PhoneUi.text(this, tag, 12, 0xFFE5E7EB);
+            chip.setPadding(PhoneUi.dp(this, 10), PhoneUi.dp(this, 4),
+                    PhoneUi.dp(this, 10), PhoneUi.dp(this, 4));
+            chip.setBackground(PhoneUi.rounded(0x1FFFFFFF, 14, 0x33FFFFFF, this));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.rightMargin = PhoneUi.dp(this, 8);
+            chipsRow.addView(chip, lp);
+        }
+        chipsRow.setVisibility(tags.length > 0 ? View.VISIBLE : View.GONE);
+        descExpanded = false;
+        descView.setMaxLines(2);
+        descView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        expandView.setText("展开");
+        descView.setText("");
+        descView.setVisibility(View.GONE);
+        expandView.setVisibility(View.GONE);
+        int count = series.episodeCount;
+        watchBtn.setText(count > 0 ? "▶ 观看完整漫剧 · 全" + count + "集" : "▶ 观看完整漫剧");
     }
 
-    /** 点剧名：进播放页并直接弹出这部剧的简介（和播放页点标题同一个面板）。 */
+    /** 集数已知后补上「第N集 | 简介」和总集数。 */
+    private void bindEpisode(Api.Series series, int num, int total) {
+        int count = series.episodeCount > 0 ? series.episodeCount : total;
+        if (count > 0) watchBtn.setText("▶ 观看完整漫剧 · 全" + count + "集");
+        String intro = series.intro == null ? "" : series.intro.trim();
+        String line = num > 0 ? "第" + num + "集" : "";
+        if (!intro.isEmpty()) line = line.isEmpty() ? intro : line + " | " + intro;
+        descView.setText(line);
+        boolean longText = intro.length() > 38;
+        descView.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
+        expandView.setVisibility(longText ? View.VISIBLE : View.GONE);
+    }
+
+    /** 底部「观看完整漫剧」：进播放页，从本机上次看到的那一集继续。 */
+    private void watchFull() {
+        Api.Series series = currentSeries();
+        if (series != null) openPlayer(series, 0, false);
+    }
+
+    /** 推荐视频播完：进这部剧的播放页，直接接着播下一集。 */
+    private void openNextEpisode() {
+        Api.Series series = currentSeries();
+        if (series == null || api == null) return;
+        int num = playingNum;
+        int next = num > 0 ? num + 1 : 0;
+        List<Integer> nums = episodeNums.get(series.seriesId);
+        if (nums != null && num > 0) {
+            int at = nums.indexOf(num);
+            if (at >= 0) next = at + 1 < nums.size() ? nums.get(at + 1) : nums.get(at);
+        }
+        // 播完交接给播放页；返回推荐页时不要重播这条已经播完的视频。
+        handedOff = true;
+        openPlayer(series, next, false);
+    }
+
+    /** 点剧名：进播放页并直接弹出这部剧的简介。 */
     private void openInfo() {
         Api.Series series = currentSeries();
-        if (series != null) PhonePlay.open(this, api, series, message -> { }, true);
+        if (series != null) openPlayer(series, 0, true);
+    }
+
+    private void openPlayer(final Api.Series series, int startNum, boolean showInfo) {
+        if (api == null) return;
+        PhonePlay.Fail fail = message -> {
+            statusView.setVisibility(View.VISIBLE);
+            statusView.setText(message);
+        };
+        if (startNum > 0) {
+            PhonePlay.openAt(this, api, series, startNum, showInfo, fail);
+        } else {
+            PhonePlay.open(this, api, series, fail, showInfo);
+        }
     }
 
     private Api.Series currentSeries() {
@@ -312,8 +449,11 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         final long request = ++generation;
         position = index;
         final Api.Series series = items.get(index);
-        titleView.setText(series.title);
-        titleView.setVisibility(series.title == null || series.title.isEmpty() ? View.GONE : View.VISIBLE);
+        playingNum = 0;
+        handedOff = false;
+        pausedByTap = false;
+        descExpanded = false;
+        bindSeries(series);
         statusView.setVisibility(View.VISIBLE);
         statusView.setText("正在准备…");
         releasePlayer();
@@ -332,6 +472,16 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
                 int wanted = new PlayProgress(this).episode(series.seriesId);
                 int target = Math.max(0, Math.min(wanted <= 0 ? 0 : wanted - 1, vids.size() - 1));
                 String vid = vids.get(target);
+                List<Integer> nums = episodeNums.get(series.seriesId);
+                int targetNum = nums != null && target < nums.size() ? nums.get(target)
+                        : (wanted > 0 ? wanted : target + 1);
+                playingNum = targetNum;
+                final int shownNum = targetNum;
+                final int total = vids.size();
+                ui.post(() -> {
+                    if (request != generation) return;
+                    bindEpisode(series, shownNum, total);
+                });
                 TrackPicker.Track track = PhoneTracks.pick(api, vid, qualityCap);
                 if (request != generation) return;
                 PreparationCancellation cancellation = new PreparationCancellation();
@@ -443,8 +593,8 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
                 applySpeed(media);
                 media.start();
             });
-            // 一部播完就进这部剧的播放页接着看，不再自动刷下一条。
-            mp.setOnCompletionListener(media -> ui.post(this::preview));
+            // 一部播完就进这部剧的播放页，接着播下一集（不再刷下一条）。
+            mp.setOnCompletionListener(media -> ui.post(this::openNextEpisode));
             mp.setOnErrorListener((media, what, extra) -> {
                 statusView.setVisibility(View.VISIBLE);
                 statusView.setText("这部播放失败，上滑看下一部");
@@ -486,6 +636,17 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         super.onPause();
         if (player != null && player.isPlaying()) player.pause();
         if (prefetcher != null) prefetcher.cancel();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        // 从播放页/后台回来：不是主动暂停、也不是已经交接给播放页的话，接着播当前这条。
+        if (player != null && pendingFile != null && !handedOff && !pausedByTap) {
+            try {
+                if (!player.isPlaying()) player.start();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     @Override protected void onDestroy() {

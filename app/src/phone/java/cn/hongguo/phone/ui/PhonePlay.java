@@ -31,6 +31,20 @@ final class PhonePlay {
     /** showInfo=true 时，播放页起来后直接弹出这部剧的简介面板（推荐页点剧名用）。 */
     static void open(final Activity activity, final Api api, final Api.Series series, final Fail fail,
                      final boolean showInfo) {
+        open(activity, api, series, fail, showInfo, 0);
+    }
+
+    /**
+     * 从指定集号开始播（推荐页播完自动进播放页、接着播下一集时用）。
+     * startNum <= 0 表示沿用本机观看进度。
+     */
+    static void openAt(final Activity activity, final Api api, final Api.Series series,
+                       final int startNum, final boolean showInfo, final Fail fail) {
+        open(activity, api, series, fail, showInfo, startNum);
+    }
+
+    private static void open(final Activity activity, final Api api, final Api.Series series, final Fail fail,
+                             final boolean showInfo, final int startNum) {
         final Handler ui = new Handler(Looper.getMainLooper());
         final int last = new PlayProgress(activity).episode(series.seriesId);
         new Thread(() -> {
@@ -52,7 +66,9 @@ final class PhonePlay {
                     intent.putExtra(PlayerActivity.EXTRA_CATEGORY, series.category);
                     intent.putExtra(PlayerActivity.EXTRA_EPISODES, list.toString());
                     intent.putExtra(PlayerActivity.EXTRA_INDEX, 0);
-                    if (last > 0) intent.putExtra(PlayerActivity.EXTRA_NUM, last);
+                    // 指定了集号就按集号播（播完当前推荐视频 → 下一集）；否则用上次的观看进度。
+                    int start = startNum > 0 ? startNum : last;
+                    if (start > 0) intent.putExtra(PlayerActivity.EXTRA_NUM, start);
                     if (activity.getIntent() != null && activity.getIntent().getBooleanExtra("picker", false)) {
                         intent.putExtra("picker", true);
                     }

@@ -930,6 +930,19 @@ public final class Api {
             }
             s.episodeCount = o.optInt("episode_cnt", 0);
             s.hot = o.optString("rec_text", "");
+            // 推荐流的条目带 tags 数组（如 现代 / 马甲文 / 系统），转成分类标签显示。
+            JSONArray tags = o.optJSONArray("tags");
+            if (tags != null) {
+                StringBuilder tagText = new StringBuilder();
+                for (int i = 0; i < tags.length() && tagText.length() < 20; i++) {
+                    String tag = tags.optString(i, "").trim();
+                    if (tag.isEmpty()) continue;
+                    if (tagText.length() > 0) tagText.append(" · ");
+                    tagText.append(tag);
+                }
+                if (tagText.length() > 0) s.category = tagText.toString();
+            }
+            if (s.category.isEmpty()) s.category = categoriesOf(o);
             return s;
         }
     }
