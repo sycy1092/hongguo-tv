@@ -466,3 +466,21 @@ HiTV-M1 实机（1.3.17）：观看历史去掉「上一页 / 下一页」，摘
     「手动清理缓存 494.8 MB -> 0.0 MB」，状态行「已清理缓存 495 MB」，按钮变成「清理缓存 32 KB」；
   · 清完后从选集继续播第 36 集：重新下载/解密「第 36 集 就绪」→「播放中（续播）」，第 37/38 集正常预取；
   · 再次安装启动（缓存未超限、无过期文件）无清理日志，不误删。
+
+## 2026-12-28 修复 Android 5.1 盒子应用内更新安装失败
+
+- 现象：1.3.21 点「检查更新 → 下载并安装」下载成功，随后提示「安装包与当前应用不匹配，或系统安装器不可用」。
+- 定位：logcat `ActivityManager START ... dat=content://cn.hongguo.tv.apk/hongguo-tv-1.3.22.apk typ=application/vnd.android.package-archive`
+  后紧跟 `E/HgApk 调起安装器失败`（ActivityNotFoundException）。dumpsys package com.android.packageinstaller 的
+  Activity Resolver Table 里 Scheme 只有 package: / file:，没有 content: —— 这台 HiTV-M1 的 PackageInstaller
+  5.1.1-318 只认 file://。再用 file:// 指 /data/data/.../cache/updates 的 APK，系统安装器弹「解析错误」，
+  因为安装器读不到应用私有目录；用 /sdcard 下的同一 APK 走 file:// 能正常出「应用安装 1.3.22」。
+- 修复（ApkInstaller）：Android 7 以下先把安装包复制到外部存储的 cache/updates（getExternalCacheDir），
+  再用 file:// 交给系统安装器；Android 7+ 仍走 ApkProvider 的 content://。cleanOld 同时清理内外部 updates
+  目录里的旧安装包和 .part 残留；调起失败时把异常堆栈打进日志。
+- 发布：1.3.23（versionCode 41，含修复）commit a73ca66；另发 1.3.24（versionCode 42，同代码只加版本号）
+  commit f39111b，用于验证 1.3.23 → 1.3.24 的应用内更新。
+- 实测：1.3.21 上的旧代码无法自更新（安装逻辑在被更新的包自己里面），先用 adb install -r 装到 1.3.23；
+  随后在盒子上走完：账号 → 检查更新 → 发现新版本 1.3.24 → 下载并安装 → 下载完成 → 系统安装器
+  「应用安装 红果客厅 程序版本 1.3.24」→ 安装 → 安装完成（1.3.24）→ 启动 → dumpsys 显示
+  versionName=1.3.24 / versionCode=42；logcat 见「清理安装包 hongguo-tv-1.3.24.apk」两条（内外各一份已清）。
