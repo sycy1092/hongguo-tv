@@ -46,6 +46,15 @@ public final class AccountApi {
             "com.phoenix.read/73932 (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; "
                     + "Build/V417IR;tt-ok/3.12.13.20)";
 
+    /**
+     * 内容接口（历史/收藏/用户信息等）的 74732 UA。查询参数见 contentUrl：
+     * 对齐上游 AccountApi.contentQuery + DeviceRegistration.profile；
+     * 护照/登录仍走原来的 PASSPORT_UA 与参数，不受影响。
+     */
+    private static final String CONTENT_UA =
+            "com.phoenix.read/74732 (Linux; U; Android 15; zh_CN_#Hans; V2364A; "
+                    + "Build/V417IR;tt-ok/3.12.13.20)";
+
 
     private final Context context;
     private final RequestSigner signer;
@@ -73,6 +82,21 @@ public final class AccountApi {
         this.coldStartSessionId = dev[4];
     }
 
+    /** 内容接口和 Api.currentIid/currentCdid/currentDeviceId 一样，优先用 v5 注册的身份。 */
+    private static String[] contentIdentity(Context context, String[] fallback) {
+        try {
+            cn.hongguo.tv.v5.DeviceRegistration.Identity registered =
+                    cn.hongguo.tv.v5.DeviceRegistration.load(context);
+            if (registered != null && registered.deviceId != null && !registered.deviceId.isEmpty()
+                    && registered.iid != null && !registered.iid.isEmpty()
+                    && registered.cdid != null && !registered.cdid.isEmpty()) {
+                return new String[]{registered.deviceId, registered.iid, registered.cdid};
+            }
+        } catch (Throwable ignored) {
+        }
+        return new String[]{fallback[0], fallback[1], fallback[2]};
+    }
+
     /**
      * 用已保存的 cookie 请求用户信息，确认登录态是否还有效。
      * 返回的昵称会顺手写回本地（cookie 有效但本地没昵称时很有用）。
@@ -95,8 +119,9 @@ public final class AccountApi {
 
     Account verifyQrCandidate(Account candidate) throws IOException {
         return QrMobileVerifier.verify(candidate, (path, query, session) -> {
-            String url=contentUrl(path,query);
-            Map<String,String> headers=contentHeaders(session);
+            // 扫码验证仍走原来的登录契约，避免影响已有登录流程。
+            String url=contentUrl(path,query,true);
+            Map<String,String> headers=contentHeaders(session,true);
             try {
                 headers.putAll(signer.sign(url,headers));
             } catch (IOException localFailure) {
@@ -209,6 +234,8 @@ public final class AccountApi {
         try {
             JSONObject history=contentPost("/reading/bookapi/read_history/update/v",ProgressContract.historyBody(r),a);guard(a);
             if(!ok(history))throw new IOException(errText(history));
+            // 上游回 code=0 但 update_fail_datas 非空时记录并没有真写进去，不能当成成功。
+            if(!ProgressContract.historyUpdateAccepted(history))throw new IOException("观看历史尚未完全同步，已保留待同步记录");
             JSONObject resume=contentPost("/reading/bookapi/read_progress/upload/v",ProgressContract.resumeBody(r),a);guard(a);
             if(!ok(resume))throw new IOException(errText(resume));
             return true;
@@ -566,8 +593,12 @@ public final class AccountApi {
     }
 
     private Map<String, String> contentHeaders(Account a) {
+        return contentHeaders(a, false);
+    }
+
+    private Map<String, String> contentHeaders(Account a, boolean legacy) {
         Map<String, String> h = new LinkedHashMap<>();
-        h.put("user-agent", PASSPORT_UA);
+        h.put("user-agent", legacy ? PASSPORT_UA : CONTENT_UA);
         h.put("accept", "application/json");
         h.put("Accept-Encoding", "identity");
         if (a != null && a.loggedIn()) {
@@ -582,19 +613,74 @@ public final class AccountApi {
     }
 
     private String contentUrl(String path, Map<String, String> extra) {
+        return contentUrl(path, extra, false);
+    }
+
+    private String contentUrl(String path, Map<String, String> extra, boolean legacy) {
+        if (legacy) {
+            Map<String, String> q = new LinkedHashMap<>();
+            q.put("aid", "8662");
+            q.put("app_name", "novelread");
+            q.put("version_code", "74332");
+            q.put("version_name", "7.4.3.32");
+            q.put("channel", "vivo_8662_64");
+            q.put("device_platform", "android");
+            q.put("device_type", "PGT-AN10");
+            q.put("os_version", "12");
+            q.put("update_version_code", "74332");
+            q.put("iid", iid);
+            q.put("device_id", deviceId);
+            q.put("cdid", cdid);
+            if (extra != null) {
+                q.putAll(extra);
+            }
+            q.put("_rticket", String.valueOf(System.currentTimeMillis()));
+            StringBuilder sb = new StringBuilder("https://api5-normal-sinfonlinea.fqnovel.com")
+                    .append(path).append('?');
+            boolean first = true;
+            for (Map.Entry<String, String> e : q.entrySet()) {
+                if (!first) {
+                    sb.append('&');
+                }
+                sb.append(enc(e.getKey())).append('=').append(enc(e.getValue()));
+                first = false;
+            }
+            return sb.toString();
+        }
+        // 与上游 AccountApi.contentQuery + DeviceRegistration.profile 对齐（官方 7.4.7.32）。
         Map<String, String> q = new LinkedHashMap<>();
+        q.put("device_platform", "android");
+        q.put("os", "android");
+        q.put("ssmix", "a");
+        q.put("channel", "seo_laxin_pc_android");
         q.put("aid", "8662");
         q.put("app_name", "novelread");
-        q.put("version_code", "74332");
-        q.put("version_name", "7.4.3.32");
-        q.put("channel", "vivo_8662_64");
-        q.put("device_platform", "android");
-        q.put("device_type", "PGT-AN10");
-        q.put("os_version", "12");
-        q.put("update_version_code", "74332");
-        q.put("iid", iid);
-        q.put("device_id", deviceId);
-        q.put("cdid", cdid);
+        q.put("version_code", "74732");
+        q.put("version_name", "7.4.7.32");
+        q.put("update_version_code", "74732");
+        q.put("resolution", "1440*2560");
+        q.put("dpi", "640");
+        q.put("device_type", "V2364A");
+        q.put("device_brand", "vivo");
+        q.put("language", "zh");
+        q.put("os_api", "35");
+        q.put("os_version", "15");
+        q.put("ac", "wifi");
+        q.put("is_64_runtime", "true");
+        q.put("is_64_device", "true");
+        q.put("host_abi", "arm64-v8a");
+        q.put("dragon_device_type", "phone");
+        q.put("pv_player", "74732");
+        q.put("is_x86_device", "false");
+        q.put("compliance_status", "0");
+        q.put("need_personal_recommend", "1");
+        q.put("player_so_load", "1");
+        q.put("is_android_pad_screen", "0");
+        q.put("rom_version", "V417IR release-keys");
+        String[] content = contentIdentity(context, DeviceIdentity.load(context));
+        q.put("device_id", content[0]);
+        q.put("iid", content[1]);
+        q.put("cdid", content[2]);
         if (extra != null) {
             q.putAll(extra);
         }

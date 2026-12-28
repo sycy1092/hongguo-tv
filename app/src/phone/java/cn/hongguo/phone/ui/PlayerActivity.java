@@ -1904,7 +1904,9 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     long now = System.currentTimeMillis();
                     if (now - lastSaveAt > 10000 && position > 0) {
                         lastSaveAt = now;
-                        saveProgress();
+                        // 播放中的定时落盘只写本机，同步交给 LibraryRepository 合并上传，
+                        // 避免每 10 秒就打一轮历史/续播接口。
+                        saveProgress(false);
                     }
                 }
                 ui.postDelayed(this::tick, 500);
@@ -1922,9 +1924,14 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     private void saveProgress() {
+        saveProgress(true);
+    }
+
+    private void saveProgress(boolean flush) {
         if (player == null || episodes.isEmpty()) return;
         try {
-            PhoneProgress.save(this, seriesId, seriesTitle, seriesCover, currentVid(), currentNum(), player.getCurrentPosition(), player.getDuration());
+            PhoneProgress.save(this, seriesId, seriesTitle, seriesCover, currentVid(), currentNum(),
+                    player.getCurrentPosition(), player.getDuration(), flush);
         } catch (IllegalStateException ignored) {
             // 已释放。
         }

@@ -20,6 +20,15 @@ final class PhoneProgress {
 
     static void save(Context context, String seriesId, String title, String cover, String vid,
                      int episode, long position, long duration) {
+        save(context, seriesId, title, cover, vid, episode, position, duration, true);
+    }
+
+    /**
+     * flush=true 立即上传；flush=false 只落本机，由 LibraryRepository 稍后合并上传
+     * （播放中每 10 秒落一次进度时用 false，别每次都打一遍同步接口）。
+     */
+    static void save(Context context, String seriesId, String title, String cover, String vid,
+                     int episode, long position, long duration, boolean flush) {
         if (seriesId == null || seriesId.isEmpty() || episode <= 0) return;
         WatchRecord record = new WatchRecord();
         record.seriesId = seriesId;
@@ -33,7 +42,7 @@ final class PhoneProgress {
         // 走 LibraryRepository.save：会把记录标成待同步并触发上传。
         // 之前直接 merge(..., false) 只写本机、pending=0，云端永远收不到，
         // 桌面端/其他设备也就看不到手机端看过的剧。
-        LibraryRepository.get(context).save(record, true);
+        LibraryRepository.get(context).save(record, flush);
     }
 
     static int lastEpisode(Context context, String seriesId) {

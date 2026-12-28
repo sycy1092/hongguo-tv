@@ -9,6 +9,26 @@ import cn.hongguo.tv.cache.WatchRecord;
 public final class ProgressContract {
     private ProgressContract() { }
 
+    /** History acknowledgement only; the resume response has a different data type. */
+    public static boolean historyUpdateAccepted(JSONObject response) {
+        if (response == null) return false;
+        if (response.has("error_code")
+                && !"0".equals(String.valueOf(response.opt("error_code")))) return false;
+        JSONObject data = response.optJSONObject("data");
+        // Preserve compatibility with omitted/null data. A present payload must
+        // be a history object; resume uses a list and never enters here.
+        if (!response.isNull("data") && data == null) return false;
+        if (data != null && data.has("error_code")
+                && !"0".equals(String.valueOf(data.opt("error_code")))) return false;
+        if (data != null && data.has("update_fail_datas")) {
+            Object failed = data.opt("update_fail_datas");
+            if (!(failed instanceof JSONArray) || ((JSONArray) failed).length() != 0) return false;
+        }
+        if (response.has("code")) return "0".equals(String.valueOf(response.opt("code")));
+        String message = response.optString("message", "");
+        return "success".equalsIgnoreCase(message) || "ok".equalsIgnoreCase(message);
+    }
+
     public static WatchRecord history(JSONObject o) {
         WatchRecord r = new WatchRecord();
         r.seriesId = o.optString("book_id_str",o.optString("book_id",""));

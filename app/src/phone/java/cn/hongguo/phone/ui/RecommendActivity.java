@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import cn.hongguo.tv.api.Api;
+import cn.hongguo.tv.cache.LibraryRepository;
 import cn.hongguo.tv.cache.MediaCache;
 import cn.hongguo.tv.cache.PlayProgress;
 import cn.hongguo.tv.media.EpisodePreparer;
@@ -676,6 +677,11 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
 
     @Override protected void onResume() {
         super.onResume();
+        // 回到推荐页（含从播放页返回）时把待同步的观看记录补传一次。
+        try {
+            LibraryRepository.get(this).uploadPending();
+        } catch (Exception ignored) {
+        }
         // 从播放页/后台回来：不是主动暂停、也不是已经交接给播放页的话，接着播当前这条。
         if (player != null && pendingFile != null && !handedOff && !pausedByTap) {
             try {
