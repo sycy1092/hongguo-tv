@@ -5,7 +5,7 @@
 
 | 客户端 | 包名 | 当前版本 | 说明 |
 | --- | --- | --- | --- |
-| 红果客厅 TV | `cn.hongguo.tv` | 1.3.22 | 遥控器操作，横屏大屏 |
+| 红果客厅 TV | `cn.hongguo.tv` | 1.3.23 | 遥控器操作，横屏大屏 |
 | 果果短剧（手机） | `cn.hongguo.phone` | 0.1.38 | 竖屏触摸 |
 
 **[下载 TV 安装包](https://github.com/sycy1092/hongguo-tv/releases/latest)** · [遥控器操作](#遥控器操作) · [问题反馈](https://github.com/sycy1092/hongguo-tv/issues)
@@ -73,7 +73,7 @@
 需要 JDK 11、Gradle 7.5、Android SDK 33（`compileSdk 33`，`minSdk 21`，`targetSdk 33`）。工程使用纯 Java 与系统 View，仅 JNA 是第三方 Java 运行依赖。`keystore.properties` 与签名 keystore 在本机保存，不进仓库（缺失时 release 构建会直接报错，不会静默用 debug 签名）。
 
 ```powershell
-gradle :app:assembleTvRelease        # app/build/outputs/apk/tv/release/hongguo-tv-1.3.22.apk
+gradle :app:assembleTvRelease        # app/build/outputs/apk/tv/release/hongguo-tv-1.3.23.apk
 gradle :app:assemblePhoneRelease     # app/build/outputs/apk/phone/release/hongguo-phone-0.1.38.apk
 gradle :app:assembleTvDebug          # .qa 包，独立应用 ID 与数据，不碰正式版
 gradle :app:assemblePhoneDebug
@@ -103,6 +103,6 @@ gradle :app:testPhoneDebugUnitTest
 python tools/publish.py --source-commit <已推送的40位源码提交>
 ```
 
-TV Release 标签为 `v<版本号>`（当前 `v1.3.22`），安装资产使用 `hongguo-tv-<版本号>.APK`。发布器先上传草稿并核对资产大小和 SHA-256，再公开。已公开版本不替换资产；发现修复应递增版本号。更新清单只发布本仓库的 `platforms.android-tv` 与 TV 版本。手机版在「我的」页有「检查更新」，读同一个 `latest.json` 的 `platforms.android-phone`（可应用内「下载并安装」，也可用浏览器下载）。
+TV Release 标签为 `v<版本号>`（当前 `v1.3.23`），安装资产使用 `hongguo-tv-<版本号>.APK`。发布器先上传草稿并核对资产大小和 SHA-256，再公开。已公开版本不替换资产；发现修复应递增版本号。更新清单只发布本仓库的 `platforms.android-tv` 与 TV 版本。手机版在「我的」页有「检查更新」，读同一个 `latest.json` 的 `platforms.android-phone`（可应用内「下载并安装」，也可用浏览器下载）。
 
 更早的版本记录见 [docs/release-notes.md](docs/release-notes.md)。

@@ -10,6 +10,7 @@ import android.os.Build;
 import android.util.Log;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -153,23 +154,38 @@ public final class ApkInstaller {
      */
     public static void cleanOld(Context ctx) {
         try {
-            File dir = new File(ctx.getCacheDir(), "updates");
-            File[] files = dir.listFiles();
-            if (files == null) {
-                return;
-            }
             String current = Updater.currentVersion(ctx);
-            for (File f : files) {
-                String name = f.getName();
-                if (!name.startsWith("hongguo-tv-") || !name.endsWith(".apk")) continue;
-                String version = name.substring("hongguo-tv-".length(), name.length() - ".apk".length());
-                if (Updater.validVersion(version) && Updater.compare(version, current) <= 0 && f.delete()) {
-                    Log.i(TAG, "清理安装包 " + f.getName());
-                }
+            cleanOldDir(new File(ctx.getCacheDir(), "updates"), current);
+            // Android 7 以下交给系统安装器的是外部存储里的副本（见 uriFor），装完也清掉。
+            File external;
+            try {
+                external = ctx.getExternalCacheDir();
+            } catch (Throwable ignored) {
+                external = null;
             }
+            if (external != null) cleanOldDir(new File(external, "updates"), current);
             // 目录空着也留着：下次下载直接复用，不用再 mkdir。
         } catch (Throwable e) {
             Log.d(TAG, "清理安装包失败（忽略）: " + e.getMessage());
+        }
+    }
+
+    private static void cleanOldDir(File dir, String current) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (!f.isFile()) continue;
+            String name = f.getName();
+            if (name.endsWith(".part")) {
+                // 下载/复制中途的残留文件，放超过 1 小时就清掉。
+                if (f.lastModified() < System.currentTimeMillis() - 60L * 60 * 1000) f.delete();
+                continue;
+            }
+            if (!name.startsWith("hongguo-tv-") || !name.endsWith(".apk")) continue;
+            String version = name.substring("hongguo-tv-".length(), name.length() - ".apk".length());
+            if (Updater.validVersion(version) && Updater.compare(version, current) <= 0 && f.delete()) {
+                Log.i(TAG, "清理安装包 " + f.getName());
+            }
         }
     }
 
@@ -266,7 +282,7 @@ public final class ApkInstaller {
             ctx.startActivity(i);
             return InstallResult.OPENED_INSTALLER;
         } catch (Exception e) {
-            Log.e(TAG, "调起安装器失败");
+            Log.e(TAG, "调起安装器失败", e);
             return InstallResult.FAILED;
         }
     }
@@ -285,15 +301,50 @@ public final class ApkInstaller {
                 .equals(new java.util.HashSet<>(java.util.Arrays.asList(downloaded)));
     }
 
-    /** 生成可被系统安装器读取的 URI。 */
-    private static Uri uriFor(Context ctx, File f) {
-        // Android 7+ 禁止 file:// 跨应用传文件（FileUriExposedException），
-        // 必须走 content://。
-        //
-        // 这里不用 androidx.core 的 FileProvider：项目刻意不引 AndroidX
-        // （包体约束，见 build.gradle）。改用一个自带的极简 Provider
-        // （ApkProvider），只做「按路径读文件」这一件事。
+    /**
+     * 生成可被系统安装器读取的 URI。
+     *
+     * Android 7+ 禁止 file:// 跨应用传文件（FileUriExposedException），所以走自带 ApkProvider 的
+     * content://。Android 5.x 的盒子（HiTV-M1 的 PackageInstaller 5.1.1-318）只给 file:// 注册了
+     * VIEW 过滤器，content:// 会直接 ActivityNotFoundException；但 file:// 指向应用私有目录时
+     * 安装器读不到（「解析程序包时出现问题」）。所以 5.x 先把安装包复制到外部存储的
+     * cache/updates（安装器有读外部存储权限），再把 file:// 交给它。
+     */
+    private static Uri uriFor(Context ctx, File apk) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            File external = externalCopy(ctx, apk);
+            if (external != null) return Uri.fromFile(external);
+        }
         return Uri.parse("content://" + ctx.getPackageName() + ".apk/"
-                + Uri.encode(f.getName()));
+                + Uri.encode(apk.getName()));
+    }
+
+    /** Android 5.x 专用：把安装包复制到外部存储的 cache/updates，供系统安装器读取。 */
+    private static File externalCopy(Context ctx, File apk) {
+        try {
+            File base = ctx.getExternalCacheDir();
+            if (base == null) return null;
+            File dir = new File(base, "updates");
+            if (!dir.isDirectory() && !dir.mkdirs()) return null;
+            File dst = new File(dir, apk.getName());
+            if (dst.isFile() && dst.length() == apk.length()) return dst;
+            File part = new File(dst.getPath() + ".part");
+            try (InputStream in = new FileInputStream(apk);
+                 FileOutputStream out = new FileOutputStream(part)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                out.getFD().sync();
+            }
+            if (!part.renameTo(dst)) {
+                part.delete();
+                return null;
+            }
+            dst.setReadable(true, false);
+            return dst;
+        } catch (Throwable e) {
+            Log.w(TAG, "更新包复制到外部存储失败", e);
+            return null;
+        }
     }
 }
