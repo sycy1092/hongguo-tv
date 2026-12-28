@@ -5,8 +5,8 @@
 
 | 客户端 | 包名 | 当前版本 | 说明 |
 | --- | --- | --- | --- |
-| 红果客厅 TV | `cn.hongguo.tv` | 1.3.20 | 遥控器操作，横屏大屏 |
-| 果果短剧（手机） | `cn.hongguo.phone` | 0.1.37 | 竖屏触摸 |
+| 红果客厅 TV | `cn.hongguo.tv` | 1.3.21 | 遥控器操作，横屏大屏 |
+| 果果短剧（手机） | `cn.hongguo.phone` | 0.1.38 | 竖屏触摸 |
 
 **[下载 TV 安装包](https://github.com/sycy1092/hongguo-tv/releases/latest)** · [遥控器操作](#遥控器操作) · [问题反馈](https://github.com/sycy1092/hongguo-tv/issues)
 
@@ -16,7 +16,8 @@
 
 同一份源码也能打手机包：`gradle :app:assemblePhoneRelease`，包名 `cn.hongguo.phone`，和 TV 共用取流、签名、登录与缓存内核；界面是竖屏触摸版（发现 / 排行榜 / 我的 / 详情 / 播放 / 搜索 / 登录）。细节见 [docs/2026-12-03-手机版MVP.md](docs/2026-12-03-手机版MVP.md)。
 
-- 首页是推荐页（上下滑动的短剧信息流，自动连播、只预取下一集），底部导航为 推荐 / 发现 / 排行榜 / 我的；顶部搜索框在每个页面都有（「我的」除外）
+- 首页是推荐页（上下滑动的短剧信息流，官方同款布局：标题/标签/简介/观看完整漫剧；单击暂停、播完自动进播放页续下一集），底部导航为 推荐 / 发现 / 排行榜 / 我的；顶部搜索框在每个页面都有（「我的」除外）
+- 推荐页预取后 3 部推荐首集和当前剧下一集，推荐流数据也提前拉下一页；加载完后后台预热排行榜默认榜，排行页打开即显示
 - 播放页上/下滑切换上一集 / 下一集；轻点画面弹出控制条
 - 底部一排图标：上一集、播放/暂停、下一集、倍速（点一下循环 0.75×～3×，不弹面板）、清晰度（列表选择）、适应/铺满、选集
 - 选集面板：季标签横向滑动；点季只切换查看该季的集数，**不自动播放**，点了具体一集才切季并播放；选集后列表留在原地高亮当前集
@@ -61,7 +62,7 @@
 - 历史 / 收藏 / 预约用 5 列紧凑卡片展示，历史带进度条和右上角删除；支持搜索
 - 预约：未上线的一季可以在详情里预约，预约列表在「我的」里同步展示
 - 登录：手机红果 App 扫电视上的二维码即可（二维码有效期内切到别的页面也不会丢），也支持导入登录码；只有账号、历史和收藏都能读取后才保存登录态
-- 更新：账号页「检查更新」读取本仓库 Releases 的 `latest.json`；手机「我的」页也有「检查更新」（有多个镜像地址；只做检查 + 打开下载页，不静默安装）
+- 更新：账号页「检查更新」读取本仓库 Releases 的 `latest.json`；手机「我的」页也有「检查更新」（有多个镜像地址；点「下载并安装」会应用内下载、校验 sha256 后交给系统安装器，也保留浏览器下载）
 
 ## 遥控器操作
 
@@ -72,8 +73,8 @@
 需要 JDK 11、Gradle 7.5、Android SDK 33（`compileSdk 33`，`minSdk 21`，`targetSdk 33`）。工程使用纯 Java 与系统 View，仅 JNA 是第三方 Java 运行依赖。`keystore.properties` 与签名 keystore 在本机保存，不进仓库（缺失时 release 构建会直接报错，不会静默用 debug 签名）。
 
 ```powershell
-gradle :app:assembleTvRelease        # app/build/outputs/apk/tv/release/hongguo-tv-1.3.20.apk
-gradle :app:assemblePhoneRelease     # app/build/outputs/apk/phone/release/hongguo-phone-0.1.37.apk
+gradle :app:assembleTvRelease        # app/build/outputs/apk/tv/release/hongguo-tv-1.3.21.apk
+gradle :app:assemblePhoneRelease     # app/build/outputs/apk/phone/release/hongguo-phone-0.1.38.apk
 gradle :app:assembleTvDebug          # .qa 包，独立应用 ID 与数据，不碰正式版
 gradle :app:assemblePhoneDebug
 ```
