@@ -97,22 +97,27 @@ final class PhoneUi {
 
         ImageView image = new ImageView(c);
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        image.setBackgroundColor(0xFF23262E);
+        image.setBackground(rounded(0xFF23262E, 12, c));
+        image.setClipToOutline(true);
         card.addView(image, new LinearLayout.LayoutParams(widthPx, Math.round(widthPx * 4f / 3f)));
         ImageLoader.load(image, series.cover);
 
+        // 标题固定两行、说明固定一行，长标题换行也不会把某张卡片单独撑高。
         TextView name = text(c, series.title, 13, TEXT);
         name.setMaxLines(2);
+        name.setMinLines(2);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         name.setPadding(dp(c, 8), dp(c, 7), dp(c, 8), 0);
         card.addView(name);
 
         String meta = series.episodeCount > 0 ? "共 " + series.episodeCount + " 集" : series.hot;
-        if (meta != null && !meta.isEmpty()) {
-            TextView hint = text(c, meta, 11, DIM);
-            hint.setPadding(dp(c, 8), dp(c, 2), dp(c, 8), dp(c, 8));
-            card.addView(hint);
-        }
+        if (meta == null || meta.isEmpty()) meta = " ";
+        TextView hint = text(c, meta, 11, DIM);
+        hint.setMaxLines(1);
+        hint.setMinLines(1);
+        hint.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        hint.setPadding(dp(c, 8), dp(c, 2), dp(c, 8), dp(c, 8));
+        card.addView(hint);
         return card;
     }
 

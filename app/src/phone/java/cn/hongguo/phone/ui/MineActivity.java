@@ -504,8 +504,14 @@ public class MineActivity extends Activity {
         FrameLayout cover = new FrameLayout(this);
         ImageView image = new ImageView(this);
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        image.setBackgroundColor(0xFF23262E);
-        cover.addView(image, new FrameLayout.LayoutParams(coverWidth, coverHeight));
+        image.setBackground(PhoneUi.rounded(0xFF23262E, 12, this));
+        image.setClipToOutline(true);
+        // 封面单独裁圆角，跟卡片背景的 12dp 对齐；删除按钮放在外层不被裁切。
+        FrameLayout imageClip = new FrameLayout(this);
+        imageClip.setBackground(PhoneUi.rounded(0xFF23262E, 12, this));
+        imageClip.setClipToOutline(true);
+        imageClip.addView(image, new FrameLayout.LayoutParams(coverWidth, coverHeight));
+        cover.addView(imageClip, new FrameLayout.LayoutParams(coverWidth, coverHeight));
         ImageLoader.load(image, tile.cover);
 
         TextView remove = PhoneUi.text(this, "✕", 12, 0xFFFFFFFF);
@@ -520,36 +526,40 @@ public class MineActivity extends Activity {
 
         card.addView(cover, new LinearLayout.LayoutParams(coverWidth, coverHeight));
 
+        // 标题固定占两行、说明固定占一行、进度条区域固定高度：
+        // 历史/收藏/预约卡片无论标题一行还是两行、有没有进度条，外面尺寸都完全一样。
         TextView name = PhoneUi.text(this, tile.title, 13, PhoneUi.TEXT);
         name.setMaxLines(2);
+        name.setMinLines(2);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         name.setPadding(PhoneUi.dp(this, 8), PhoneUi.dp(this, 7), PhoneUi.dp(this, 8), 0);
         card.addView(name);
 
-        if (!tile.meta.isEmpty()) {
-            TextView meta = PhoneUi.text(this, tile.meta, 11, PhoneUi.DIM);
-            meta.setPadding(PhoneUi.dp(this, 8), PhoneUi.dp(this, 3), PhoneUi.dp(this, 8), 0);
-            card.addView(meta);
-        }
+        TextView meta = PhoneUi.text(this, tile.meta == null || tile.meta.isEmpty() ? " " : tile.meta,
+                11, PhoneUi.DIM);
+        meta.setMaxLines(1);
+        meta.setMinLines(1);
+        meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        meta.setPadding(PhoneUi.dp(this, 8), PhoneUi.dp(this, 3), PhoneUi.dp(this, 8), 0);
+        card.addView(meta);
 
         int innerWidth = cardWidth - PhoneUi.dp(this, 16);
+        int barHeight = PhoneUi.dp(this, 3);
+        FrameLayout progressArea = new FrameLayout(this);
+        progressArea.setPadding(PhoneUi.dp(this, 8), PhoneUi.dp(this, 6),
+                PhoneUi.dp(this, 8), PhoneUi.dp(this, 10));
         if (tile.progress >= 0) {
             FrameLayout track = new FrameLayout(this);
             track.setBackground(PhoneUi.rounded(0xFF2A2E36, 2, this));
             View fill = new View(this);
             fill.setBackground(PhoneUi.rounded(PhoneUi.ACCENT, 2, this));
-            int barHeight = PhoneUi.dp(this, 3);
             track.addView(fill, new FrameLayout.LayoutParams(
                     Math.max(PhoneUi.dp(this, 4), Math.round(innerWidth * tile.progress / 100f)), barHeight));
-            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(innerWidth, barHeight);
-            barLp.leftMargin = PhoneUi.dp(this, 8);
-            barLp.rightMargin = PhoneUi.dp(this, 8);
-            barLp.topMargin = PhoneUi.dp(this, 6);
-            barLp.bottomMargin = PhoneUi.dp(this, 10);
-            card.addView(track, barLp);
-        } else {
-            card.setPadding(0, 0, 0, PhoneUi.dp(this, 8));
+            progressArea.addView(track, new FrameLayout.LayoutParams(-1, barHeight));
         }
+        LinearLayout.LayoutParams progressLp = new LinearLayout.LayoutParams(
+                -1, PhoneUi.dp(this, 6 + 3 + 10));
+        card.addView(progressArea, progressLp);
         return card;
     }
 
