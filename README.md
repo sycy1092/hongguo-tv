@@ -5,8 +5,8 @@
 
 | 客户端 | 包名 | 当前版本 | 说明 |
 | --- | --- | --- | --- |
-| 红果客厅 TV | `cn.hongguo.tv` | 1.3.24 | 遥控器操作，横屏大屏 |
-| 果果短剧（手机） | `cn.hongguo.phone` | 0.1.38 | 竖屏触摸 |
+| 红果客厅 TV | `cn.hongguo.tv` | 1.3.25 | 遥控器操作，横屏大屏 |
+| 果果短剧（手机） | `cn.hongguo.phone` | 0.1.39 | 竖屏触摸 |
 
 **[下载 TV 安装包](https://github.com/sycy1092/hongguo-tv/releases/latest)** · [遥控器操作](#遥控器操作) · [问题反馈](https://github.com/sycy1092/hongguo-tv/issues)
 
@@ -28,6 +28,9 @@
 - 一集播完自动下一集，一季最后一集播完自动进下一季第 1 集
 - 登录只有扫码与手机导入码（不再有短信验证码）；登录后历史、收藏在手机和 TV 之间同步
 - 播放开始后台预缓存后面几集；本地缓存文件损坏导致卡「缓冲中」会自动删缓存重下
+- 边下边解边播：拿到 moov 就开始播放，不再等整集下载+解密；未缓存集首帧约 0.5 秒
+- 我的页卡片统一高度、封面圆角；观看历史每页 8 条、首屏 16 条，下滑自动追加下一页
+- 视频缓存自动清理：上限 700MB、7 天过期，启动/播放/退出播放页时后台执行，整个 App 缓存控制在 1GB 内
 
 ## 界面预览
 
@@ -73,8 +76,8 @@
 需要 JDK 11、Gradle 7.5、Android SDK 33（`compileSdk 33`，`minSdk 21`，`targetSdk 33`）。工程使用纯 Java 与系统 View，仅 JNA 是第三方 Java 运行依赖。`keystore.properties` 与签名 keystore 在本机保存，不进仓库（缺失时 release 构建会直接报错，不会静默用 debug 签名）。
 
 ```powershell
-gradle :app:assembleTvRelease        # app/build/outputs/apk/tv/release/hongguo-tv-1.3.24.apk
-gradle :app:assemblePhoneRelease     # app/build/outputs/apk/phone/release/hongguo-phone-0.1.38.apk
+gradle :app:assembleTvRelease        # app/build/outputs/apk/tv/release/hongguo-tv-1.3.25.apk
+gradle :app:assemblePhoneRelease     # app/build/outputs/apk/phone/release/hongguo-phone-0.1.39.apk
 gradle :app:assembleTvDebug          # .qa 包，独立应用 ID 与数据，不碰正式版
 gradle :app:assemblePhoneDebug
 ```
