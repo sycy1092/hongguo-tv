@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -42,6 +44,10 @@ public class MineActivity extends Activity {
 
     private static final String[] TABS = {"观看历史", "收藏", "预约"};
     private static final int COLUMNS = 2;
+    /** 历史页每页 8 条（4 行），首次进入先加载 2 页，避免一次创建上百张卡片和封面请求。 */
+    private static final int HISTORY_PAGE_SIZE = 8;
+    private static final int HISTORY_INITIAL_PAGES = 2;
+    private static final int HISTORY_LOAD_MORE_DP = 500;
 
     private Account account;
     private LibraryRepository library;
@@ -51,6 +57,16 @@ public class MineActivity extends Activity {
 
     private LinearLayout tabRow, accountBox, content;
     private TextView status;
+    private ScrollView scrollView;
+    private LinearLayout historyGrid;
+    private String historyOwner = "";
+    private int historyShown;
+    private int historyTotal;
+    private boolean historyLoading;
+    /** 同步结束后刷新时恢复已加载条数和滚动位置，避免又从 16 条/页面顶部重来。 */
+    private int historyRestoreCount;
+    private int historyRestoreScroll;
+    private final Handler ui = new Handler(Looper.getMainLooper());
 
     private int tab;
     /** 预约页签内的分区：false = 未上线，true = 已上线。 */
@@ -59,9 +75,8 @@ public class MineActivity extends Activity {
     private String reservationsError = "";
     private List<Reservations.Item> reservations = new ArrayList<>();
 
-    private final Runnable refresh = () -> {
-        if (!isFinishing() && !isDestroyed()) render();
-    };
+    private final Runnable renderWhenSynced = this::onSyncedRefresh;
+    private final Runnable refresh = this::onLibraryChanged;
 
     /** 一格卡片要用到的内容。 */
     private static final class Tile {
@@ -92,6 +107,9 @@ public class MineActivity extends Activity {
         account = Account.load(this);
         library.observe(refresh);
         if (account.loggedIn()) library.sync(true);
+        ui.removeCallbacks(renderWhenSynced);
+        historyRestoreCount = 0;
+        historyRestoreScroll = 0;
         render();
         if (account.loggedIn() && reservations.isEmpty() && !reservationsLoading) loadReservations();
     }
@@ -99,11 +117,33 @@ public class MineActivity extends Activity {
     @Override protected void onPause() {
         super.onPause();
         library.unobserve(refresh);
+        ui.removeCallbacks(renderWhenSynced);
     }
 
     @Override protected void onDestroy() {
         super.onDestroy();
+        ui.removeCallbacksAndMessages(null);
         loader.shutdownNow();
+    }
+
+    private void onLibraryChanged() {
+        ui.removeCallbacks(renderWhenSynced);
+        ui.postDelayed(renderWhenSynced, 300);
+    }
+
+    /** 同步中（历史可能有几千条、要分很多页）先不重建页面，等同步彻底结束再刷新一次。 */
+    private void onSyncedRefresh() {
+        if (isFinishing() || isDestroyed()) return;
+        if (library != null && library.syncing()) {
+            ui.removeCallbacks(renderWhenSynced);
+            ui.postDelayed(renderWhenSynced, 400);
+            return;
+        }
+        if (tab == 0 && historyGrid != null) {
+            historyRestoreCount = historyShown;
+            historyRestoreScroll = scrollView == null ? 0 : scrollView.getScrollY();
+        }
+        render();
     }
 
     private void buildUi() {
@@ -131,12 +171,13 @@ public class MineActivity extends Activity {
         tabRow.setPadding(0, PhoneUi.dp(this, 4), 0, PhoneUi.dp(this, 6));
         root.addView(tabRow, new LinearLayout.LayoutParams(-1, -2));
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setVerticalScrollBarEnabled(false);
+        scrollView = new ScrollView(this);
+        scrollView.setVerticalScrollBarEnabled(false);
         content = PhoneUi.column(this);
         content.setPadding(0, 0, 0, PhoneUi.dp(this, 24));
-        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        scrollView.addView(content, new ScrollView.LayoutParams(-1, -2));
+        scrollView.getViewTreeObserver().addOnScrollChangedListener(this::maybeLoadHistoryPage);
+        root.addView(scrollView, new LinearLayout.LayoutParams(-1, 0, 1));
         root.addView(PhoneNav.bar(this, PhoneNav.MINE), new LinearLayout.LayoutParams(-1, -2));
 
         setContentView(root);
@@ -303,7 +344,14 @@ public class MineActivity extends Activity {
             tabView.setOnClickListener(v -> {
                 if (tab == index) return;
                 tab = index;
+                historyGrid = null;
+                historyShown = 0;
+                historyTotal = 0;
+                historyRestoreCount = 0;
+                historyRestoreScroll = 0;
+                ui.removeCallbacks(renderWhenSynced);
                 render();
+                scrollView.scrollTo(0, 0);
                 if (tab == 2 && account.loggedIn() && reservations.isEmpty() && !reservationsLoading) {
                     loadReservations();
                 }
@@ -317,6 +365,11 @@ public class MineActivity extends Activity {
 
     private void renderTabContent(boolean loggedIn) {
         content.removeAllViews();
+        if (tab != 0) {
+            historyGrid = null;
+            historyShown = 0;
+            historyTotal = 0;
+        }
         if (!loggedIn) {
             // 未登录只留上面那个「登录」按钮，这里不再重复一个。
             content.addView(emptyText("登录后才能同步" + TABS[tab]));
@@ -331,13 +384,44 @@ public class MineActivity extends Activity {
     // ------------------------------------------------------------------ 三个页签
 
     private void renderHistory(String owner) {
-        List<WatchRecord> history = HistoryStore.get(this).page(owner, "", 0, 100);
+        historyOwner = owner;
+        historyGrid = null;
+        historyShown = 0;
+        historyTotal = HistoryStore.get(this).count(owner);
+        int firstSize = HISTORY_PAGE_SIZE * HISTORY_INITIAL_PAGES;
+        int want = Math.max(firstSize, historyRestoreCount);
+        List<WatchRecord> history = new ArrayList<>();
+        while (history.size() < want) {
+            List<WatchRecord> chunk = HistoryStore.get(this).page(owner, "",
+                    history.size(), Math.min(200, want - history.size()));
+            if (chunk.isEmpty()) break;
+            history.addAll(chunk);
+        }
+        final int restoreY = historyRestoreScroll;
+        historyRestoreCount = 0;
+        historyRestoreScroll = 0;
         if (history.isEmpty()) {
+            historyTotal = 0;
             content.addView(emptyText("还没有观看记录"));
             return;
         }
+        historyGrid = PhoneUi.column(this);
+        content.addView(historyGrid, new LinearLayout.LayoutParams(-1, -2));
+        appendTilesToGrid(historyGrid, historyTiles(history));
+        historyShown = history.size();
+        if (historyTotal < historyShown) historyTotal = historyShown;
+        cn.hongguo.tv.util.DiagLog.log("history-render", "shown=" + historyShown
+                + " total=" + historyTotal + " got=" + history.size());
+        // 同步结束后的刷新回到原来滚动位置；首次进入保持顶部。
+        scrollView.post(() -> {
+            if (restoreY > 0) scrollView.scrollTo(0, restoreY);
+            maybeLoadHistoryPage();
+        });
+    }
+
+    private List<Tile> historyTiles(List<WatchRecord> records) {
         List<Tile> tiles = new ArrayList<>();
-        for (WatchRecord record : history) {
+        for (WatchRecord record : records) {
             Tile tile = new Tile();
             tile.id = record.seriesId;
             tile.title = record.title;
@@ -352,7 +436,34 @@ public class MineActivity extends Activity {
                     : -1;
             tiles.add(tile);
         }
-        renderGrid(tiles);
+        return tiles;
+    }
+
+    /** 滚动到离底部不远时再取下一页 8 条，追加到现有网格末尾（不重建已有卡片）。 */
+    private void maybeLoadHistoryPage() {
+        if (tab != 0 || historyGrid == null || historyLoading || !account.loggedIn()) return;
+        if (historyShown >= historyTotal) return;
+        View child = scrollView.getChildAt(0);
+        if (child == null) return;
+        int viewBottom = scrollView.getScrollY() + scrollView.getHeight();
+        int contentBottom = child.getMeasuredHeight();
+        if (contentBottom - viewBottom > PhoneUi.dp(this, HISTORY_LOAD_MORE_DP)) return;
+        historyLoading = true;
+        try {
+            List<WatchRecord> more = HistoryStore.get(this).page(historyOwner, "", historyShown, HISTORY_PAGE_SIZE);
+            if (more.isEmpty()) {
+                historyTotal = historyShown;
+                return;
+            }
+            appendTilesToGrid(historyGrid, historyTiles(more));
+            historyShown += more.size();
+            if (historyTotal < historyShown) historyTotal = historyShown;
+            cn.hongguo.tv.util.DiagLog.log("history-page", "shown=" + historyShown
+                    + " total=" + historyTotal + " got=" + more.size());
+        } finally {
+            historyLoading = false;
+        }
+        scrollView.post(this::maybeLoadHistoryPage);
     }
 
     private void renderFavorites(String owner) {
@@ -458,30 +569,36 @@ public class MineActivity extends Activity {
 
     /** 两列海报卡片：图 + 剧名 + 一行说明 +（可选）进度条。 */
     private void renderGrid(List<Tile> tiles) {
+        LinearLayout grid = PhoneUi.column(this);
+        content.addView(grid, new LinearLayout.LayoutParams(-1, -2));
+        appendTilesToGrid(grid, tiles);
+    }
+
+    /** 往指定网格追加卡片（历史分页时只加新的一页，不重建已有卡片）。 */
+    private void appendTilesToGrid(LinearLayout grid, List<Tile> tiles) {
+        if (grid == null || tiles == null || tiles.isEmpty()) return;
         int gap = PhoneUi.dp(this, 12);
         int available = PhoneUi.screenWidth(this) - PhoneUi.dp(this, 32);
         int cardWidth = (available - gap) / COLUMNS;
-        LinearLayout row = null;
-        for (int index = 0; index < tiles.size(); index++) {
-            if (index % COLUMNS == 0) {
-                row = PhoneUi.row(this);
-                row.setPadding(0, 0, 0, gap);
-                content.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        int start = 0;
+        while (start < tiles.size()) {
+            LinearLayout row = PhoneUi.row(this);
+            row.setPadding(0, 0, 0, gap);
+            int count = Math.min(COLUMNS, tiles.size() - start);
+            for (int k = 0; k < count; k++) {
+                View card = tileCard(tiles.get(start + k), cardWidth);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(cardWidth, -2);
+                if (k > 0) lp.leftMargin = gap;
+                row.addView(card, lp);
             }
-            Tile tile = tiles.get(index);
-            View card = tileCard(tile, cardWidth);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(cardWidth, -2);
-            if (index % COLUMNS != 0) lp.leftMargin = gap;
-            row.addView(card, lp);
-            if (index % COLUMNS == COLUMNS - 1) row = null;
-        }
-        if (row != null) {
-            for (int pad = tiles.size() % COLUMNS; pad > 0 && pad < COLUMNS; pad++) {
+            for (int k = count; k < COLUMNS; k++) {
                 View spacer = new View(this);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(cardWidth, 1);
                 lp.leftMargin = gap;
                 row.addView(spacer, lp);
             }
+            grid.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            start += COLUMNS;
         }
     }
 
