@@ -96,6 +96,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private File pendingFile;
     /** 流式播放时 MediaPlayer 的 MediaDataSource（API 23+；其它情况为 null）。 */
     private Object pendingSource;
+    /** 当前集的播放器是否已经 prepared；用来延迟显示「缓冲中」，快速切集不闪字。 */
+    private boolean playbackReady;
 
     private PreparationCancellation preparation;
     private int loadGeneration;
@@ -1481,8 +1483,15 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         if (preparation != null) preparation.cancel();
         final PreparationCancellation cancellation = new PreparationCancellation();
         preparation = cancellation;
-        statusView.setText("第 " + episode.num + " 集 缓冲中…");
-        statusView.setVisibility(View.VISIBLE);
+        playbackReady = false;
+        // 缓存命中/流式起播通常几十毫秒就 prepared；先不显示「缓冲中」，超过 350ms 再亮出来。
+        statusView.setVisibility(View.GONE);
+        ui.postDelayed(() -> {
+            if (request != loadGeneration || playbackReady) return;
+            if (statusView.getVisibility() == View.VISIBLE) return;
+            statusView.setVisibility(View.VISIBLE);
+            statusView.setText("第 " + episode.num + " 集 缓冲中…");
+        }, 350);
         // 默认不显示按钮和进度条，轻点画面才出来。
         setControlsVisible(false);
 
@@ -1536,8 +1545,14 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                             cn.hongguo.tv.util.DiagLog.log("progress", "num=" + episode.num + " req=" + request
                                     + " stage=" + stage + " pct=" + pct);
                         }
-                        post(request, () -> statusView.setText("第 " + episode.num + " 集 "
-                                + stage + (pct > 0 && pct < 100 ? " " + pct + "%" : "")));
+                        post(request, () -> {
+                            if (playbackReady) return;
+                            if ("重新连接片源".equals(stage)) statusView.setVisibility(View.VISIBLE);
+                            if (statusView.getVisibility() == View.VISIBLE) {
+                                statusView.setText("第 " + episode.num + " 集 "
+                                        + stage + (pct > 0 && pct < 100 ? " " + pct + "%" : ""));
+                            }
+                        });
                     }
                     @Override public void onReady(Object source) {
                         streamingStarted[0] = true;
@@ -1549,11 +1564,10 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                                 + " bytes=" + (plain == null ? -1 : plain.length()));
                         post(request, () -> {
                             if (streamingStarted[0]) {
-                                // 流式播放早已开始，这里只是整集下完了；当前集带宽空出来，开始预取下一集。
-                                startPrefetch();
-                            } else {
-                                startPlayer(plain);
+                                // 流式播放早已开始，这里只是整集下完了；预取已经在 onPrepared 启动过。
+                                return;
                             }
+                            startPlayer(plain);
                         });
                     }
                     @Override public void onError(String message) {
@@ -1616,6 +1630,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     return;
                 }
                 player = media;
+                playbackReady = true;
                 prepareRetries = 0;
                 cn.hongguo.tv.util.DiagLog.log("prepared", "num=" + currentNum() + " duration=" + media.getDuration());
                 // 解码器报的真实尺寸最可靠（模型字段可能缺失），以它为准再校正一次。
@@ -1634,8 +1649,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 seekBar.setMax(media.getDuration());
                 setControlsVisible(false);
                 tick();
-                // 流式播放时先别抢带宽，等当前集整集下完（onDone）再预取下一集。
-                if (source == null) startPrefetch();
+                // 第一帧出来就开始预取下一集：流式集也趁播放时后台下，手动切集才来得及。
+                startPrefetch();
                 warmSeasons();
             });
             mp.setOnCompletionListener(media -> onEpisodeEnd());
@@ -1665,6 +1680,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             }
         } catch (Exception error) {
             Log.w(TAG, "播放器初始化失败", error);
+            statusView.setVisibility(View.VISIBLE);
             statusView.setText("播放失败，请重试");
         }
     }
