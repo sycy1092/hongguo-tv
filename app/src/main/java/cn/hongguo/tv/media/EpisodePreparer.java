@@ -163,6 +163,7 @@ public final class EpisodePreparer {
 
                 File plain = cache.plainFile(vid, current.definition);
                 if (plain.isFile() && plain.length() > 0) {
+                    plain.setLastModified(System.currentTimeMillis());
                     cn.hongguo.tv.util.DiagLog.log("cache-hit", "vid=" + vid + " bytes=" + plain.length());
                     l.onProgress("已缓存", 100);
                     cancellation.check();
@@ -312,6 +313,8 @@ public final class EpisodePreparer {
         try {
             cancellation.bindWorker();
             if (plain.isFile() && plain.length() > 0) {
+                // 触摸一下，自动清理按最后访问时间淘汰时不会把刚看过的集删掉。
+                plain.setLastModified(System.currentTimeMillis());
                 cn.hongguo.tv.util.DiagLog.log("cache-hit", "vid=" + vid + " bytes=" + plain.length());
                 l.onProgress("已缓存", 100);
                 cancellation.check();

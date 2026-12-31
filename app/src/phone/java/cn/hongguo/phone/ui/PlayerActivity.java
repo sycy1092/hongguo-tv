@@ -236,6 +236,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         releasePlayer();
         preparer = null;
         ui.removeCallbacksAndMessages(null);
+        // 退出播放页后后台清理一次，把视频缓存压回 700MB 以内。
+        PhoneCacheJanitor.autoTrimAsync(this);
         // 退出播放页时把方向还给竖屏，别让列表页停在横屏。
         if (fullscreen) {
             fullscreen = false;
@@ -1478,6 +1480,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
         final Episode episode = episodes.get(position);
         final int request = ++loadGeneration;
+        PhoneCacheJanitor.maybeTrimAsync(this);
         cn.hongguo.tv.util.DiagLog.log("play", "pos=" + position + " num=" + episode.num + " auto=" + auto
                 + " req=" + request + " quality=" + qualityCap + " sid=" + seriesId + " vid=" + episode.vid);
         if (preparation != null) preparation.cancel();

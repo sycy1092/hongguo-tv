@@ -109,6 +109,8 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
             cn.hongguo.tv.util.DiagLog.init(diagDir != null ? diagDir : getFilesDir());
         } catch (Exception ignored) {
         }
+        // 每次启动 App 在后台把视频缓存压到 700MB 以内（整个 App 缓存留出余量控制在 1GB 内）。
+        PhoneCacheJanitor.maybeTrimAsync(this);
         speed = getSharedPreferences("hg_phone_prefs", MODE_PRIVATE).getFloat("speed", 1f);
         qualityCap = getSharedPreferences("hg_phone_prefs", MODE_PRIVATE)
                 .getInt("quality", PhoneTracks.DEFAULT_CAP);
@@ -470,6 +472,7 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
 
     private void play(int index) {
         if (index < 0 || index >= items.size()) return;
+        PhoneCacheJanitor.maybeTrimAsync(this);
         final long request = ++generation;
         position = index;
         final Api.Series series = items.get(index);
