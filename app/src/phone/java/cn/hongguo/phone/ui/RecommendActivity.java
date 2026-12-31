@@ -68,12 +68,6 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
     private Object pendingSource;
     private volatile PreparationCancellation preparation;
     private MediaPlayer player;
-    /** 下一部正在准备/已准备好的播放器（在它 prepared 之前，当前画面继续保留旧的一帧）。 */
-    private MediaPlayer preparingPlayer;
-    /** 流式播放时 MediaPlayer 的 MediaDataSource（API 23+；其它情况为 null）。 */
-    private Object currentSource;
-    private Object preparingSource;
-    private boolean switching;
     private TextView titleView, statusView, speedBtn;
     private LinearLayout chipsRow;
     private TextView descView, expandView, watchBtn;
@@ -232,7 +226,7 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
     /** 单击画面：暂停/继续，不离开推荐流。 */
     private void togglePlayPause() {
         MediaPlayer mp = player;
-        if (mp == null || switching) return;
+        if (mp == null) return;
         try {
             if (mp.isPlaying()) {
                 mp.pause();
@@ -483,24 +477,17 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         descExpanded = false;
         playbackReady = false;
         bindSeries(series);
-        // 保留旧画面的最后一帧，等下一部 prepared 再交接；先把旧播放器暂停，别让它继续播。
-        final boolean hadFrame = player != null;
-        if (player != null) {
-            try {
-                if (player.isPlaying()) player.pause();
-            } catch (Exception ignored) {
-            }
-        }
-        switching = true;
-        clearPendingCandidate();
-        // 有旧画面时不急着显示加载文字；快速切换通常在几十毫秒内完成，超过阈值才提示。
+        // 旧播放器必须先挂好 Surface 再准备新播放器，不能在 prepare 期间保留旧画面；
+        // 否则部分机型 prepared 时 duration=-1、视频轨不输出，看起来像卡住。
+        releasePlayer();
+        // 命中缓存/流式起播通常几十~几百毫秒；先不显示加载文字，超过阈值才提示。
         statusView.setVisibility(View.GONE);
         ui.postDelayed(() -> {
             if (request != generation || playbackReady) return;
             if (statusView.getVisibility() == View.VISIBLE) return;
             statusView.setVisibility(View.VISIBLE);
             statusView.setText("正在准备…");
-        }, hadFrame ? 800 : 350);
+        }, 350);
         if (preparation != null) preparation.cancel();
         preparation = null;
         if (prefetcher != null) prefetcher.cancel();
@@ -688,34 +675,7 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         episodeNums.put(series.seriesId, nums);
     }
 
-    private void releasePreparing() {
-        if (preparingPlayer != null) {
-            try {
-                preparingPlayer.reset();
-                preparingPlayer.release();
-            } catch (Exception ignored) {
-            }
-            preparingPlayer = null;
-        }
-        if (preparingSource != null) {
-            Object source = preparingSource;
-            preparingSource = null;
-            StreamSource.close(source);
-        }
-    }
-
-    /** 丢弃还没接手画面的候选（切换前调用；当前正在显示的 player 不动）。 */
-    private void clearPendingCandidate() {
-        releasePreparing();
-        if (pendingSource != null) {
-            Object source = pendingSource;
-            pendingSource = null;
-            StreamSource.close(source);
-        }
-        pendingFile = null;
-    }
-
-    private void releaseActivePlayer() {
+    private void releasePlayer() {
         if (player != null) {
             try {
                 player.reset();
@@ -724,34 +684,25 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
             }
             player = null;
         }
-        if (currentSource != null) {
-            Object source = currentSource;
-            currentSource = null;
-            StreamSource.close(source);
-        }
-        playbackReady = false;
-    }
-
-    private void releasePlayer() {
-        releaseActivePlayer();
-        releasePreparing();
         if (pendingSource != null) {
             Object source = pendingSource;
             pendingSource = null;
             StreamSource.close(source);
         }
-        switching = false;
+        playbackReady = false;
     }
 
     private void startPlayer(File plain) {
-        clearPendingCandidate();
+        releasePlayer();
+        pendingSource = null;
         pendingFile = plain;
         if (surfaceReady) attachPlayer();
         else statusView.setText("正在准备…");
     }
 
     private void startStreamPlayer(Object source) {
-        clearPendingCandidate();
+        releasePlayer();
+        pendingFile = null;
         pendingSource = source;
         if (surfaceReady) attachStreamPlayer();
         else statusView.setText("正在等待画面…");
@@ -767,10 +718,10 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
 
     private void attachPlayer(File file, Object source) {
         if ((file == null && source == null) || holder == null) return;
-        releasePreparing();
         try {
             final MediaPlayer mp = new MediaPlayer();
-            // 先不 setDisplay：旧播放器暂停后保留最后一帧，等新播放器 prepared 再交接。
+            // 必须先把 Surface 挂上再 prepareAsync；否则部分机型 prepared 后不输出视频帧。
+            mp.setDisplay(holder);
             if (source != null) StreamSource.setDataSource(mp, source);
             else mp.setDataSource(file.getAbsolutePath());
             final long playerGen = generation;
@@ -778,46 +729,17 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
                 if (playerGen == generation) applyAspect(width, height);
             });
             mp.setOnPreparedListener(media -> {
-                if (playerGen != generation || media != preparingPlayer) {
+                if (playerGen != generation || media != player) {
                     try { media.release(); } catch (Exception ignored) { }
                     return;
-                }
-                preparingPlayer = null;
-                final Object newSource = preparingSource;
-                preparingSource = null;
-                if (!surfaceReady || holder == null) {
-                    try { media.release(); } catch (Exception ignored) { }
-                    if (newSource != null) StreamSource.close(newSource);
-                    return;
-                }
-                try {
-                    media.setDisplay(holder);
-                } catch (Exception ignored) {
                 }
                 playbackReady = true;
-                switching = false;
                 cn.hongguo.tv.util.DiagLog.log("prepared", "num=" + playingNum
                         + " duration=" + media.getDuration());
                 statusView.setVisibility(View.GONE);
                 applyAspect(media.getVideoWidth(), media.getVideoHeight());
                 applySpeed(media);
                 media.start();
-                // 新画面已经起来了，再释放旧播放器/旧数据源。
-                final MediaPlayer old = player;
-                final Object oldSource = currentSource;
-                player = media;
-                currentSource = newSource;
-                pendingSource = null;
-                if (old != null && old != media) {
-                    try {
-                        old.reset();
-                        old.release();
-                    } catch (Exception ignored) {
-                    }
-                }
-                if (oldSource != null && oldSource != newSource) {
-                    StreamSource.close(oldSource);
-                }
                 // 第一帧出来再预取下一部，避免和当前集的首次取流/缓冲抢带宽。
                 prefetchAheadAsync(position);
             });
@@ -827,24 +749,15 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
                 ui.post(this::openNextEpisode);
             });
             mp.setOnErrorListener((media, what, extra) -> {
-                if (playerGen != generation) return true;
-                if (media == preparingPlayer) {
-                    releasePreparing();
-                } else if (media == player) {
-                    releaseActivePlayer();
-                }
-                switching = false;
+                if (playerGen != generation || media != player) return true;
                 statusView.setVisibility(View.VISIBLE);
                 statusView.setText("这部播放失败，上滑看下一部");
                 return true;
             });
-            preparingPlayer = mp;
-            preparingSource = source;
             mp.prepareAsync();
+            player = mp;
         } catch (Exception error) {
             Log.w(TAG, "播放失败", error);
-            switching = false;
-            releasePreparing();
             statusView.setVisibility(View.VISIBLE);
             statusView.setText("这部播放失败，上滑看下一部");
         }
@@ -852,13 +765,11 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
 
     @Override public void surfaceCreated(SurfaceHolder holder) {
         surfaceReady = true;
-        if (player != null) {
-            try { player.setDisplay(holder); } catch (Exception ignored) { }
+        if (player == null) {
+            if (pendingSource != null) attachStreamPlayer();
+            else if (pendingFile != null) attachPlayer();
         } else {
-            if (preparingPlayer == null) {
-                if (pendingSource != null) attachStreamPlayer();
-                else if (pendingFile != null) attachPlayer();
-            }
+            try { player.setDisplay(holder); } catch (Exception ignored) { }
         }
     }
 
@@ -883,7 +794,7 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         } catch (Exception ignored) {
         }
         // 从播放页/后台回来：不是主动暂停、也不是已经交接给播放页的话，接着播当前这条。
-        if (player != null && playbackReady && !handedOff && !pausedByTap && !switching) {
+        if (player != null && playbackReady && !handedOff && !pausedByTap) {
             try {
                 if (!player.isPlaying()) player.start();
             } catch (Exception ignored) {
