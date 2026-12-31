@@ -58,6 +58,77 @@ public final class Decryptor {
      * @param out       输出明文 mp4
      * @param key       16 字节 content key
      */
+    /**
+     * 流式起播用的布局：只从已读到的 moov（含文件头）里解析样本表，
+     * 后续按样本逐个解密，不需要等整集密文下载完。
+     */
+    public static final class StreamTrack {
+        public final int[] sizes;
+        public final int[] offsets;
+        public final long baseIv;
+        public final boolean video;
+
+        StreamTrack(int[] sizes, int[] offsets, long baseIv, boolean video) {
+            this.sizes = sizes;
+            this.offsets = offsets;
+            this.baseIv = baseIv;
+            this.video = video;
+        }
+    }
+
+    public static final class StreamLayout {
+        public final List<StreamTrack> tracks;
+        public final int videoSamples;
+        public final int audioSamples;
+        public final String videoCodec;
+
+        StreamLayout(List<StreamTrack> tracks, int videoSamples, int audioSamples, String videoCodec) {
+            this.tracks = tracks;
+            this.videoSamples = videoSamples;
+            this.audioSamples = audioSamples;
+            this.videoCodec = videoCodec;
+        }
+    }
+
+    /**
+     * 从文件头（至少包含完整 moov）构造流式解密布局。
+     * moov 里的 stco 是完整文件的绝对偏移，样本表拿到后就可以边下边解。
+     */
+    public static StreamLayout streamLayout(byte[] header) throws IOException {
+        List<Box> traks = findAll(header, 0, header.length, "trak");
+        List<StreamTrack> tracks = new ArrayList<>();
+        int videoSamples = 0;
+        int audioSamples = 0;
+        String videoCodec = "";
+        for (Box trak : traks) {
+            String handler = findHandler(header, trak);
+            if (!"vide".equals(handler) && !"soun".equals(handler)) {
+                continue;
+            }
+            Box senc = findFirst(header, trak.start, trak.end, "senc");
+            if (senc == null) {
+                continue;   // 该轨未加密
+            }
+            SampleTable st = parseSampleTable(header, trak, handler);
+            if (st == null || st.sizes.length == 0) {
+                continue;
+            }
+            long baseIv = readBaseIv(header, senc);
+            boolean video = "vide".equals(handler);
+            tracks.add(new StreamTrack(st.sizes, st.offsets, baseIv, video));
+            if (video) {
+                videoSamples += st.sizes.length;
+                videoCodec = readVideoCodec(header, trak);
+            } else {
+                audioSamples += st.sizes.length;
+            }
+        }
+        if (videoSamples == 0) {
+            throw new IOException("未找到可解密的视频轨");
+        }
+        return new StreamLayout(tracks, videoSamples, audioSamples, videoCodec);
+    }
+
     public static Result decrypt(File encrypted, File out, byte[] key) throws Exception {
         return decrypt(encrypted, out, key, new PreparationCancellation());
     }
@@ -599,7 +670,7 @@ public final class Decryptor {
      *
      * @param videoCodec 原始视频编码 fourcc（encv 时按实际编码决定改成什么）
      */
-    static void stripEncryptionSignaling(byte[] d, String videoCodec) {
+    public static void stripEncryptionSignaling(byte[] d, String videoCodec) {
         Box moov = findFirst(d, 0, d.length, "moov");
         if (moov == null) {
             return;

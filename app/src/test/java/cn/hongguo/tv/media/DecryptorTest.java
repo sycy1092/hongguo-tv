@@ -28,6 +28,20 @@ public class DecryptorTest {
         assertEquals("Encrypted sample entry must be removed", 0, countFourcc(file, "encv"));
     }
 
+    @Test public void streamLayoutParsesEncryptedTracksBeforeMdatIsDownloaded() throws Exception {
+        byte[] file = videoMp4("hvc1", new long[][]{{1, 1, 1}}, 1, 1, SAMPLE_SIZE, true);
+        Decryptor.StreamLayout layout = Decryptor.streamLayout(file);
+        assertEquals(1, layout.tracks.size());
+        assertTrue(layout.tracks.get(0).video);
+        assertEquals(1, layout.videoSamples);
+        assertEquals(0, layout.audioSamples);
+        assertEquals("hvc1", layout.videoCodec);
+        assertArrayEquals(new int[]{SAMPLE_SIZE}, layout.tracks.get(0).sizes);
+        Decryptor.Box mdat = Decryptor.findFirst(file, 0, file.length, "mdat");
+        assertNotNull(mdat);
+        assertArrayEquals(new int[]{mdat.start + 8}, layout.tracks.get(0).offsets);
+    }
+
     @Test public void validIncreasingChunkRunsStillMapSamples() {
         byte[] file = videoMp4("hvc1", new long[][]{{1, 1, 1}, {2, 1, 1}}, 2, 2, SAMPLE_SIZE, false);
         assertTrue(Decryptor.validChunkRunStarts(new long[]{1, 2}, 2));

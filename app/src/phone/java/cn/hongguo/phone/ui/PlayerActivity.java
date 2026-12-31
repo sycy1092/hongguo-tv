@@ -94,6 +94,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private boolean surfaceReady;
     private MediaPlayer player;
     private File pendingFile;
+    /** 流式播放时 MediaPlayer 的 MediaDataSource（API 23+；其它情况为 null）。 */
+    private Object pendingSource;
 
     private PreparationCancellation preparation;
     private int loadGeneration;
@@ -1526,7 +1528,9 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     if (qualityBtn != null) qualityBtn.setText(qualityLabel());
                     setStageAspect(trackWidth, trackHeight);
                 });
-                preparer.prepare(episode.vid, selected, cancellation, new EpisodePreparer.Listener() {
+                final boolean[] streamingStarted = {false};
+                preparer.prepareStreaming(episode.vid, selected, cancellation,
+                        new cn.hongguo.tv.media.StreamingEpisode.Listener() {
                     @Override public void onProgress(String stage, int pct) {
                         if (!"下载中".equals(stage) || pct <= 0 || pct >= 100 || pct % 10 == 0) {
                             cn.hongguo.tv.util.DiagLog.log("progress", "num=" + episode.num + " req=" + request
@@ -1535,10 +1539,22 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                         post(request, () -> statusView.setText("第 " + episode.num + " 集 "
                                 + stage + (pct > 0 && pct < 100 ? " " + pct + "%" : "")));
                     }
+                    @Override public void onReady(Object source) {
+                        streamingStarted[0] = true;
+                        cn.hongguo.tv.util.DiagLog.log("stream-ready", "num=" + episode.num + " req=" + request);
+                        post(request, () -> startStreamPlayer(source));
+                    }
                     @Override public void onDone(File plain) {
                         cn.hongguo.tv.util.DiagLog.log("prepare-done", "num=" + episode.num + " req=" + request
                                 + " bytes=" + (plain == null ? -1 : plain.length()));
-                        post(request, () -> startPlayer(plain));
+                        post(request, () -> {
+                            if (streamingStarted[0]) {
+                                // 流式播放早已开始，这里只是整集下完了；当前集带宽空出来，开始预取下一集。
+                                startPrefetch();
+                            } else {
+                                startPlayer(plain);
+                            }
+                        });
                     }
                     @Override public void onError(String message) {
                         cn.hongguo.tv.util.DiagLog.log("prepare-error", "num=" + episode.num + " req=" + request + " msg=" + message);
@@ -1571,12 +1587,28 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         else statusView.setText("正在等待画面…");
     }
 
+    private void startStreamPlayer(Object source) {
+        releasePlayer();
+        pendingFile = null;
+        pendingSource = source;
+        if (surfaceReady) attachStreamPlayer();
+        else statusView.setText("正在等待画面…");
+    }
+
     private void attachPlayer() {
-        File file = pendingFile;
-        if (file == null || holder == null) return;
+        attachPlayer(pendingFile, null);
+    }
+
+    private void attachStreamPlayer() {
+        attachPlayer(null, pendingSource);
+    }
+
+    private void attachPlayer(File file, Object source) {
+        if ((file == null && source == null) || holder == null) return;
         try {
             final MediaPlayer mp = new MediaPlayer();
-            mp.setDataSource(file.getAbsolutePath());
+            if (source != null) StreamSource.setDataSource(mp, source);
+            else mp.setDataSource(file.getAbsolutePath());
             mp.setSurface(holder.getSurface());
             mp.setOnPreparedListener(media -> {
                 if (isFinishing() || isDestroyed()) {
@@ -1602,31 +1634,35 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                 seekBar.setMax(media.getDuration());
                 setControlsVisible(false);
                 tick();
-                startPrefetch();
-        warmSeasons();
+                // 流式播放时先别抢带宽，等当前集整集下完（onDone）再预取下一集。
+                if (source == null) startPrefetch();
+                warmSeasons();
             });
             mp.setOnCompletionListener(media -> onEpisodeEnd());
             mp.setOnErrorListener((media, what, extra) -> {
                 fail(loadGeneration, "播放失败（" + what + "/" + extra + "），可换一集试试");
                 return true;
             });
+            player = mp;
             mp.prepareAsync();
             statusView.setText("缓冲中…");
-            // 本地文件坏了时 prepareAsync 会一直停在「缓冲中…」：12 秒没起来就删缓存重下一次。
-            final File loadingFile = file;
-            ui.postDelayed(() -> {
-                if (player != null || pendingFile != loadingFile || isFinishing() || isDestroyed()) return;
-                cn.hongguo.tv.util.DiagLog.log("prepare-timeout", "retries=" + prepareRetries + " file=" + loadingFile.getName());
-                if (++prepareRetries > 2) {
-                    statusView.setText("播放器准备超时，请换一集试试");
-                    return;
-                }
-                Log.w(TAG, "prepareAsync 超时，删掉缓存重试");
-                releasePlayer();
-                loadingFile.delete();
-                statusView.setText("缓存异常，正在重新下载…");
-                play(index);
-            }, 12000);
+            if (file != null) {
+                // 本地文件坏了时 prepareAsync 会一直停在「缓冲中…」：12 秒没起来就删缓存重下一次。
+                final File loadingFile = file;
+                ui.postDelayed(() -> {
+                    if (player != null || pendingFile != loadingFile || isFinishing() || isDestroyed()) return;
+                    cn.hongguo.tv.util.DiagLog.log("prepare-timeout", "retries=" + prepareRetries + " file=" + loadingFile.getName());
+                    if (++prepareRetries > 2) {
+                        statusView.setText("播放器准备超时，请换一集试试");
+                        return;
+                    }
+                    Log.w(TAG, "prepareAsync 超时，删掉缓存重试");
+                    releasePlayer();
+                    loadingFile.delete();
+                    statusView.setText("缓存异常，正在重新下载…");
+                    play(index);
+                }, 12000);
+            }
         } catch (Exception error) {
             Log.w(TAG, "播放器初始化失败", error);
             statusView.setText("播放失败，请重试");
@@ -1876,7 +1912,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     private void togglePlayPause() {
         if (player == null) {
-            if (pendingFile == null) play(index);
+            if (pendingFile == null && pendingSource == null) play(index);
             return;
         }
         if (player.isPlaying()) {
@@ -1956,6 +1992,11 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             }
             player = null;
         }
+        if (pendingSource != null) {
+            Object source = pendingSource;
+            pendingSource = null;
+            StreamSource.close(source);
+        }
     }
 
 
@@ -2015,10 +2056,11 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         if (player != null) {
             // 从后台回来：把画面重新挂上（后台时只保留音频）。
             try { player.setSurface(holder.getSurface()); } catch (Exception ignored) { }
+        } else if (pendingSource != null) {
+            attachStreamPlayer();
         } else if (pendingFile != null) {
             attachPlayer();
         }
-        if (pendingFile != null && player == null) attachPlayer();
     }
 
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { }

@@ -64,6 +64,9 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
     private SurfaceHolder holder;
     private boolean surfaceReady;
     private File pendingFile;
+    /** 流式播放时 MediaPlayer 的 MediaDataSource（API 23+；其它情况为 null）。 */
+    private Object pendingSource;
+    private volatile PreparationCancellation preparation;
     private MediaPlayer player;
     private TextView titleView, statusView, speedBtn;
     private LinearLayout chipsRow;
@@ -224,7 +227,7 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
             if (mp.isPlaying()) {
                 mp.pause();
                 pausedByTap = true;
-            } else if (pendingFile != null) {
+            } else if (pendingFile != null || pendingSource != null) {
                 mp.start();
                 pausedByTap = false;
             }
@@ -472,6 +475,8 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         statusView.setVisibility(View.VISIBLE);
         statusView.setText("正在准备…");
         releasePlayer();
+        if (preparation != null) preparation.cancel();
+        preparation = null;
         if (prefetcher != null) prefetcher.cancel();
         new Thread(() -> {
             try {
@@ -501,22 +506,42 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
                 TrackPicker.Track track = PhoneTracks.pick(api, vid, qualityCap);
                 if (request != generation) return;
                 PreparationCancellation cancellation = new PreparationCancellation();
-                preparer.prepare(vid, track, cancellation, new EpisodePreparer.Listener() {
+                if (request != generation) {
+                    cancellation.cancel();
+                    return;
+                }
+                preparation = cancellation;
+                final boolean[] streamingStarted = {false};
+                preparer.prepareStreaming(vid, track, cancellation,
+                        new cn.hongguo.tv.media.StreamingEpisode.Listener() {
                     @Override public void onProgress(String stage, int pct) {
                         ui.post(() -> {
                             if (request != generation) return;
                             statusView.setText(stage + (pct > 0 && pct < 100 ? " " + pct + "%" : ""));
                         });
                     }
-                    @Override public void onDone(File plain) {
+                    @Override public void onReady(Object source) {
+                        streamingStarted[0] = true;
+                        cn.hongguo.tv.util.DiagLog.log("stream-ready", "vid=" + vid
+                                + " def=" + track.definition);
                         ui.post(() -> {
                             if (request != generation) return;
+                            startStreamPlayer(source);
+                        });
+                    }
+                    @Override public void onDone(File plain) {
+                        cn.hongguo.tv.util.DiagLog.log("prepare-done", "vid=" + vid
+                                + " bytes=" + (plain == null ? -1 : plain.length())
+                                + " streaming=" + streamingStarted[0]);
+                        ui.post(() -> {
+                            if (request != generation) return;
+                            if (streamingStarted[0]) return; // 已经在播了，这里只是整集缓存写完
                             statusView.setVisibility(View.GONE);
-                            pendingFile = plain;
-                            if (surfaceReady) attachPlayer();
+                            startPlayer(plain);
                         });
                     }
                     @Override public void onError(String message) {
+                        cn.hongguo.tv.util.DiagLog.log("prepare-error", "vid=" + vid + " msg=" + message);
                         ui.post(() -> {
                             if (request != generation) return;
                             statusView.setText(message);
@@ -615,16 +640,41 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         episodeNums.put(series.seriesId, nums);
     }
 
+    private void startPlayer(File plain) {
+        releasePlayer();
+        pendingSource = null;
+        pendingFile = plain;
+        if (surfaceReady) attachPlayer();
+        else statusView.setText("正在准备…");
+    }
+
+    private void startStreamPlayer(Object source) {
+        releasePlayer();
+        pendingFile = null;
+        pendingSource = source;
+        if (surfaceReady) attachStreamPlayer();
+        else statusView.setText("正在等待画面…");
+    }
+
     private void attachPlayer() {
-        File file = pendingFile;
-        if (file == null || holder == null) return;
+        attachPlayer(pendingFile, null);
+    }
+
+    private void attachStreamPlayer() {
+        attachPlayer(null, pendingSource);
+    }
+
+    private void attachPlayer(File file, Object source) {
+        if ((file == null && source == null) || holder == null) return;
         try {
-            releasePlayer();
             MediaPlayer mp = new MediaPlayer();
             mp.setDisplay(holder);
-            mp.setDataSource(file.getAbsolutePath());
+            if (source != null) StreamSource.setDataSource(mp, source);
+            else mp.setDataSource(file.getAbsolutePath());
             mp.setOnVideoSizeChangedListener((media, width, height) -> applyAspect(width, height));
             mp.setOnPreparedListener(media -> {
+                cn.hongguo.tv.util.DiagLog.log("prepared", "num=" + playingNum
+                        + " duration=" + media.getDuration());
                 statusView.setVisibility(View.GONE);
                 applyAspect(media.getVideoWidth(), media.getVideoHeight());
                 applySpeed(media);
@@ -655,11 +705,19 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
             }
             player = null;
         }
+        if (pendingSource != null) {
+            Object source = pendingSource;
+            pendingSource = null;
+            StreamSource.close(source);
+        }
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {
         surfaceReady = true;
-        if (pendingFile != null) attachPlayer();
+        if (player == null) {
+            if (pendingSource != null) attachStreamPlayer();
+            else if (pendingFile != null) attachPlayer();
+        }
     }
 
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { }
@@ -683,7 +741,7 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
         } catch (Exception ignored) {
         }
         // 从播放页/后台回来：不是主动暂停、也不是已经交接给播放页的话，接着播当前这条。
-        if (player != null && pendingFile != null && !handedOff && !pausedByTap) {
+        if (player != null && (pendingFile != null || pendingSource != null) && !handedOff && !pausedByTap) {
             try {
                 if (!player.isPlaying()) player.start();
             } catch (Exception ignored) {
@@ -694,6 +752,7 @@ public final class RecommendActivity extends Activity implements SurfaceHolder.C
     @Override protected void onDestroy() {
         super.onDestroy();
         generation++;
+        if (preparation != null) preparation.cancel();
         if (prefetcher != null) prefetcher.cancel();
         releasePlayer();
         api = null;

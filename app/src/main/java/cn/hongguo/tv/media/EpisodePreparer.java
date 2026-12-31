@@ -81,6 +81,167 @@ public final class EpisodePreparer {
         });
     }
 
+    private static Listener legacyListener(final StreamingEpisode.Listener l) {
+        return new Listener() {
+            @Override public void onProgress(String stage, int pct) { l.onProgress(stage, pct); }
+            @Override public void onDone(File plain) { l.onDone(plain); }
+            @Override public void onError(String message) { l.onError(message); }
+        };
+    }
+
+    public void prepareStreaming(String vid, TrackPicker.Track track, PreparationCancellation cancellation,
+                                 StreamingEpisode.Listener l) {
+        prepareStreaming(vid, track, cancellation, l, null, true);
+    }
+
+    public void prepareStreaming(String vid, TrackPicker.Track track, PreparationCancellation cancellation,
+                                 StreamingEpisode.Listener l, Refresh refresh) {
+        prepareStreaming(vid, track, cancellation, l, refresh, true);
+    }
+
+    /**
+     * 流式准备：moov 一到就通过 onReady 把 MediaDataSource 交给播放器，后台继续
+     * 边下载边解密；整集写完后再 onDone。缓存已命中、未加密、Android 5 或片源
+     * 不是 faststart 时自动退回原来的整集下载路径（只回调 onDone）。
+     *
+     * 回调可能来自后台线程，由调用方自己 post 到 UI。
+     */
+    private void prepareStreaming(String vid, TrackPicker.Track track, PreparationCancellation cancellation,
+                                  StreamingEpisode.Listener l, Refresh refresh, boolean allowRefresh) {
+        if (track == null) {
+            l.onError("取流失败");
+            return;
+        }
+        if (!track.encrypted || android.os.Build.VERSION.SDK_INT < 23) {
+            Listener old = legacyListener(l);
+            if (refresh != null) prepare(vid, track, cancellation, old, refresh);
+            else prepare(vid, track, cancellation, old);
+            return;
+        }
+        TrackPicker.Track current = track;
+        boolean canRefresh = allowRefresh;
+        while (true) {
+            if (cancellation.cancelled()) return;
+            java.util.concurrent.locks.ReentrantLock lock = fileLock(vid);
+            boolean locked;
+            try {
+                locked = lock.tryLock(400, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException stop) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (!locked) {
+                Thread holder = FILE_LOCK_HOLDERS.get(vid);
+                cn.hongguo.tv.util.DiagLog.log("lock-wait", "vid=" + vid
+                        + " holder=" + (holder == null ? "none" : holder.getName()));
+                if (holder != null && holder != Thread.currentThread()) {
+                    cn.hongguo.tv.util.DiagLog.log("lock-interrupt", "vid=" + vid
+                            + " holder=" + holder.getName());
+                    holder.interrupt();
+                }
+                try {
+                    locked = lock.tryLock(3000, java.util.concurrent.TimeUnit.MILLISECONDS);
+                } catch (InterruptedException stop) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+            if (!locked) {
+                cn.hongguo.tv.util.DiagLog.log("lock-timeout", "vid=" + vid + " def=" + current.definition);
+                l.onError("这一集准备超时，请重试");
+                return;
+            }
+
+            final TrackPicker.Track[] retry = {null};
+            boolean fallback = false;
+            try {
+                FILE_LOCK_HOLDERS.put(vid, Thread.currentThread());
+                cn.hongguo.tv.util.DiagLog.log("lock-acquired", "vid=" + vid + " def=" + current.definition
+                        + " cancelled=" + cancellation.cancelled());
+                cancellation.bindWorker();
+                if (cancellation.cancelled() || Thread.currentThread().isInterrupted()) return;
+
+                File plain = cache.plainFile(vid, current.definition);
+                if (plain.isFile() && plain.length() > 0) {
+                    cn.hongguo.tv.util.DiagLog.log("cache-hit", "vid=" + vid + " bytes=" + plain.length());
+                    l.onProgress("已缓存", 100);
+                    cancellation.check();
+                    l.onDone(plain);
+                    return;
+                }
+
+                final boolean[] ready = {false};
+                final boolean canRefreshNow = canRefresh;
+                StreamingEpisode.Listener inner = new StreamingEpisode.Listener() {
+                    @Override public void onProgress(String stage, int pct) {
+                        l.onProgress(stage, pct);
+                    }
+
+                    @Override public void onReady(Object source) {
+                        ready[0] = true;
+                        l.onReady(source);
+                    }
+
+                    @Override public void onDone(File done) {
+                        l.onDone(done);
+                    }
+
+                    @Override public void onError(String message) {
+                        if (ready[0]) {
+                            l.onError(message);
+                            return;
+                        }
+                        if (canRefreshNow && refresh != null && !cancellation.cancelled()) {
+                            try {
+                                cancellation.bindWorker();
+                                cancellation.check();
+                                l.onProgress("重新连接片源", 0);
+                                TrackPicker.Track fresh = refresh.read();
+                                cancellation.check();
+                                retry[0] = fresh;
+                            } catch (Exception error) {
+                                if (!cancellation.cancelled() && !Thread.currentThread().isInterrupted()) {
+                                    l.onError("各播放线路暂时不可用，请重试当前集");
+                                }
+                            }
+                        } else {
+                            l.onError(message);
+                        }
+                    }
+                };
+                try {
+                    StreamingEpisode.stream(vid, current.definition, current.urls, current.spadeA,
+                            cache, cancellation, inner);
+                } catch (StreamingEpisode.NotStreamable notStreamable) {
+                    fallback = true;
+                }
+            } catch (Throwable error) {
+                if (!cancellation.cancelled() && !Thread.currentThread().isInterrupted()) {
+                    Log.w(TAG, "流式准备失败类型=" + error.getClass().getSimpleName());
+                    cn.hongguo.tv.util.DiagLog.log("prepare-exception", "vid=" + vid
+                            + " type=" + error.getClass().getSimpleName() + " msg=" + error.getMessage());
+                    l.onError("视频暂时加载失败，请稍后重试");
+                }
+            } finally {
+                FILE_LOCK_HOLDERS.remove(vid, Thread.currentThread());
+                lock.unlock();
+            }
+
+            if (fallback && !cancellation.cancelled()) {
+                Listener old = legacyListener(l);
+                if (refresh != null) prepare(vid, current, cancellation, old, refresh);
+                else prepare(vid, current, cancellation, old);
+                return;
+            }
+            if (retry[0] != null && !cancellation.cancelled()) {
+                current = retry[0];
+                canRefresh = false;
+                continue;
+            }
+            return;
+        }
+    }
+
     /**
      * 同一集同时只允许一个准备任务读写固定缓存文件。
      *
